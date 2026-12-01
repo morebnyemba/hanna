@@ -24,9 +24,11 @@ contain customer phone prefixes and staff accounts, never commit them.
 import argparse
 import csv
 import hashlib
+import importlib
 import ipaddress
 import json
 import os
+import pkgutil
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone as dt_timezone
@@ -125,6 +127,25 @@ def base_name(name):
     return OUR_PREFIX_RE.sub('', VERSION_SUFFIX_RE.sub('', name or ''))
 
 
+def norm_text(text):
+    return re.sub(r'\s+', ' ', (text or '')).strip()
+
+
+def url_domains(text):
+    out = set()
+    for u in URL_RE.findall(text or ''):
+        m = re.match(r'https?://([^/:?#]+)', u, re.I)
+        if m and '{' not in m.group(1):
+            out.add(m.group(1).lower().rstrip('.'))
+    return out
+
+
+PUBLIC_SUFFIXES = {'com', 'org', 'net', 'co', 'io', 'zw', 'co.zw', 'org.zw', 'ac.zw', 'co.uk', 'co.za'}
+# Deliberately excludes URL shorteners (goo.gl, bit.ly, ...): phishing kits rely on them.
+ALWAYS_ALLOWED_DOMAINS = {'wa.me', 'whatsapp.com', 'facebook.com', 'google.com', 'maps.google.com',
+                          'paynow.co.zw', 'localhost'}
+
+
 class Command(BaseCommand):
     help = 'Read-only forensic sweep for WABA template abuse and server compromise.'
 
@@ -173,6 +194,8 @@ class Command(BaseCommand):
         self.token_app_id = None
         self.cfg = None
         self.our_phone_ids, self.our_waba_ids = set(), set()
+        self.meta_foreign_names = set()
+        self._load_code_definitions()
 
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         self.out_dir = os.path.join(options['out'], stamp)
@@ -191,13 +214,15 @@ class Command(BaseCommand):
                 ('Meta: access token identity', self.check_meta_token),
                 ('Meta: WABA, phone numbers, subscribed apps, people', self.check_meta_waba),
                 ('Meta: message templates (ours vs foreign)', self.check_meta_templates),
+                ('Meta: WhatsApp Flows / forms (ours vs foreign)', self.check_meta_flows),
                 ('Meta: messages sent per day vs what this app sent', self.check_meta_analytics),
             ]
         sections += [
             ('Webhook evidence: template lifecycle events', self.check_template_webhooks),
             ('Webhook evidence: delivery statuses for messages this app never sent', self.check_orphan_statuses),
             ('Webhook evidence: unknown phone numbers / unusual event types', self.check_webhook_anomalies),
-            ('This app: did WE send / store any foreign template?', self.check_app_sends),
+            ('Database: template, flow and WhatsApp-Flow rows vs what the code defines', self.check_db_inventory),
+            ('This app: did WE send any foreign template?', self.check_app_sends),
             ('This app: staff accounts, logins and admin changes', self.check_accounts),
             ('This app: template-injection (SSTI) payloads', self.check_ssti),
             ('Postgres: roles, live connections, access rules, planted objects', self.check_postgres),
@@ -254,6 +279,93 @@ class Command(BaseCommand):
                 return data, None
             last_err = err
         return None, last_err
+
+    # ------------------------------------------------------- code inventory
+    def _load_code_definitions(self):
+        """What the repository itself defines: the yardstick for 'did we create this?'."""
+        self.code_templates = defaultdict(set)   # name -> {normalised bodies}
+        self.code_flow_names, self.code_waflow_names = set(), set()
+        self.code_flow_template_refs = set()   # template names the repo's own flow definitions send
+        self.broken_definition_files = []
+        code_domains = set()
+        for mod in ('flows.definitions.load_notification_templates',
+                    'flows.management.commands.load_notification_templates',
+                    'notifications.management.commands.seed_notification_templates'):
+            try:
+                m = importlib.import_module(mod)
+            except Exception:
+                continue
+            for t in getattr(m, 'NOTIFICATION_TEMPLATES', []) or []:
+                body = t.get('message_body') or t.get('body') or ''
+                self.code_templates[t['name']].add(norm_text(body))
+                code_domains |= url_domains(body)
+        try:
+            import flows.definitions as defs
+            for info in pkgutil.iter_modules(defs.__path__):
+                try:
+                    m = importlib.import_module(f'flows.definitions.{info.name}')
+                except Exception as exc:
+                    # A definition file that does not import (syntax error, `null`) still
+                    # names its flows; read them from source so they are not reported as rogue.
+                    self.broken_definition_files.append(f'{info.name}.py ({type(exc).__name__})')
+                    try:
+                        src = open(os.path.join(defs.__path__[0], f'{info.name}.py'), encoding='utf-8').read()
+                    except OSError:
+                        continue
+                    for attr, name in re.findall(r'^([A-Z_]+)\s*=\s*\{\s*["\']name["\']\s*:\s*["\']([^"\']+)', src, re.M):
+                        (self.code_waflow_names if attr.endswith('_METADATA') else self.code_flow_names).add(name)
+                    self.code_flow_template_refs |= set(re.findall(r'["\']template_name["\']\s*:\s*["\']([^"\'{]+)', src))
+                    code_domains |= url_domains(src)
+                    continue
+                for attr, val in vars(m).items():
+                    if not (attr.isupper() and isinstance(val, dict) and isinstance(val.get('name'), str)):
+                        continue
+                    if attr.endswith('_METADATA'):
+                        self.code_waflow_names.add(val['name'])
+                    elif 'steps' in val:
+                        self.code_flow_names.add(val['name'])
+                        dumped = json.dumps(val, default=str)
+                        self.code_flow_template_refs |= set(
+                            re.findall(r'"template_name":\s*"([^"{]+)"', dumped))
+                        self.code_flow_template_refs |= set(
+                            re.findall(r'"template":\s*\{[^{}]*?"name":\s*"([^"{]+)"', dumped))
+                    code_domains |= url_domains(json.dumps(val, default=str))
+        except Exception:
+            pass
+        self.code_template_bases = {base_name(n) for n in self.code_templates}
+
+        hosts = set(getattr(settings, 'ALLOWED_HOSTS', []) or [])
+        for origin in (getattr(settings, 'CSRF_TRUSTED_ORIGINS', []) or []) + \
+                      (getattr(settings, 'CORS_ALLOWED_ORIGINS', []) or []):
+            hosts |= url_domains(origin)
+        allowed = set(ALWAYS_ALLOWED_DOMAINS) | code_domains
+        for h in hosts:
+            h = h.lstrip('.').lower()
+            if not h or h == '*' or re.match(r'^[\d.:]+$', h):
+                continue
+            labels = h.split('.')
+            for i in range(len(labels) - 1):  # host and its parents, but never a bare public suffix
+                parent = '.'.join(labels[i:])
+                if parent not in PUBLIC_SUFFIXES:
+                    allowed.add(parent)
+        self.allowed_domains = allowed
+
+    def _is_our_template_name(self, name):
+        b = base_name(name)
+        return bool(name) and (name in self.code_templates or b in self.code_template_bases
+                               or b in HISTORIC_BASE_NAMES)
+
+    def _foreign_domains(self, text):
+        return sorted(d for d in url_domains(text)
+                      if not any(d == a or d.endswith('.' + a) for a in self.allowed_domains))
+
+    def _admin_history(self, model_name, object_id):
+        from django.contrib.admin.models import LogEntry
+        entries = (LogEntry.objects.filter(content_type__model=model_name, object_id=str(object_id))
+                   .select_related('user').order_by('action_time'))
+        flags = {1: 'ADD', 2: 'CHANGE', 3: 'DELETE'}
+        return '; '.join(f"{e.action_time:%Y-%m-%d %H:%M} {e.user.username} {flags.get(e.action_flag)}"
+                         for e in entries) or 'none (not changed via Django admin; REST API/DB edits leave no entry)'
 
     # --------------------------------------------------------------- sections
     def check_local_config(self):
@@ -380,7 +492,6 @@ class Command(BaseCommand):
         from notifications.models import NotificationTemplate
         db_rows = list(NotificationTemplate.objects.values('name', 'meta_template_id'))
         db_ids = {str(r['meta_template_id']) for r in db_rows if r['meta_template_id']}
-        known_bases = HISTORIC_BASE_NAMES | {base_name(r['name']) for r in db_rows}
 
         templates, err = self._graph_fields(f'{self.cfg.waba_id}/message_templates', [
             'id,name,language,status,category,components,quality_score,rejected_reason',
@@ -401,12 +512,17 @@ class Command(BaseCommand):
                     urls += [b.get('url') for b in c.get('buttons', []) if b.get('url')]
             urls += URL_RE.findall(body)
             name = t.get('name', '')
-            if str(t.get('id')) in db_ids or footer == OUR_FOOTER:
-                origin = 'ours'
-            elif name == 'hello_world' or name.startswith('sample_'):
+            known = self._is_our_template_name(name)
+            if name == 'hello_world' or name.startswith('sample_'):
                 origin = 'meta_sample'
-            elif base_name(name) in known_bases:
+            elif known and (footer == OUR_FOOTER or str(t.get('id')) in db_ids):
+                origin = 'ours'
+            elif known:
                 origin = 'ours_no_footer'
+            elif footer == OUR_FOOTER or str(t.get('id')) in db_ids:
+                # Our sync built it, but no code ever defined that name: someone put the
+                # row into NotificationTemplate (admin, API, DB) and a sync pushed it.
+                origin = 'PUSHED_BY_OUR_SYNC_NOT_IN_CODE'
             else:
                 origin = 'FOREIGN'
             row = {'origin': origin, 'name': name, 'language': t.get('language'), 'status': t.get('status'),
@@ -415,10 +531,15 @@ class Command(BaseCommand):
                    'has_our_footer': footer == OUR_FOOTER, 'urls': ' '.join(urls),
                    'body_preview': body[:160].replace('\n', ' ')}
             rows.append(row)
-            if origin == 'FOREIGN':
+            if origin in ('FOREIGN', 'PUSHED_BY_OUR_SYNC_NOT_IN_CODE'):
                 foreign.append(row)
 
         self.meta_templates = rows
+        self.meta_foreign_names = {r['name'] for r in foreign}
+        for r in rows:
+            if r['origin'] == 'PUSHED_BY_OUR_SYNC_NOT_IN_CODE':
+                self._line(BAD, f"'{r['name']}' carries our footer but no code defines it -> injected into the "
+                                f"DB and pushed by sync_meta_templates", 'H2')
         counts = Counter(r['origin'] for r in rows)
         self._line(INFO, f"{len(rows)} templates on WABA: " + ', '.join(f'{k}={v}' for k, v in counts.most_common()))
         self._write_csv('meta_templates.csv', rows, list(rows[0].keys()) if rows else ['name'])
@@ -426,7 +547,9 @@ class Command(BaseCommand):
         if not foreign:
             self._line(OK, 'No foreign templates found: everything matches this codebase or Meta samples.')
             return
-        self._line(BAD, f'{len(foreign)} FOREIGN templates (no footer, unknown name) -- not created by this code.', 'H1')
+        n_ext = sum(1 for r in foreign if r['origin'] == 'FOREIGN')
+        if n_ext:
+            self._line(BAD, f'{n_ext} FOREIGN templates (no footer, unknown name) -- created outside this code.', 'H1')
         prefixes = Counter((re.match(r'^([a-z]+)_', r['name']) or re.match(r'^(\w{0,4})', r['name'])).group(1)
                            for r in foreign)
         self._line(INFO, 'by prefix: ' + ', '.join(f'{p}_*={n}' for p, n in prefixes.most_common(10)))
@@ -478,6 +601,140 @@ class Command(BaseCommand):
         if not suspicious:
             self._line(OK, 'Meta send volume matches what this app sent (no external sending through your numbers).')
 
+    def check_meta_flows(self):
+        flows_, err = self._graph_fields(f'{self.cfg.waba_id}/flows', ['id,name,status,categories,updated_at',
+                                                                       'id,name,status'])
+        if err:
+            self._line(WARN, f'Could not list WhatsApp Flows: {err}')
+            return
+        from flows.models import WhatsAppFlow
+        db_ids = set(WhatsAppFlow.objects.exclude(flow_id__isnull=True).values_list('flow_id', flat=True))
+        suffix = getattr(settings, 'META_SYNC_VERSION_SUFFIX', '')
+        foreign = []
+        for f in flows_:
+            name = f.get('name', '')
+            stripped = name[:-len(suffix) - 1] if suffix and name.endswith('_' + suffix) else VERSION_SUFFIX_RE.sub('', name)
+            ours = str(f.get('id')) in db_ids or stripped in self.code_waflow_names or name in self.code_waflow_names
+            if not ours:
+                foreign.append(f)
+            self._line(INFO if ours else BAD,
+                       f"flow '{name}' id={f.get('id')} status={f.get('status')} categories={f.get('categories')} "
+                       f"updated={f.get('updated_at', '?')}" + ('' if ours else '  <-- not defined in this codebase'),
+                       None if ours else 'H1')
+        if not flows_:
+            self._line(INFO, 'No WhatsApp Flows on the WABA.')
+        elif not foreign:
+            self._line(OK, f'All {len(flows_)} WhatsApp Flows match this codebase.')
+        else:
+            self._line(INFO, 'Foreign Flows are forms -- phishing kits use them to harvest card/login details.')
+
+    def check_db_inventory(self):
+        """Every template/flow row in OUR database, compared by name AND content with the repo."""
+        from flows.models import Flow, FlowStep, WhatsAppFlow
+        from notifications.models import NotificationTemplate
+        self._line(INFO, f'code defines {len(self.code_templates)} notification templates, '
+                         f'{len(self.code_flow_names)} bot flows, {len(self.code_waflow_names)} WhatsApp Flows; '
+                         f'allowed link domains: {", ".join(sorted(self.allowed_domains)[:12])}'
+                         + (' ...' if len(self.allowed_domains) > 12 else ''))
+
+        for broken in self.broken_definition_files:
+            self._line(WARN, f'flows/definitions/{broken} does not import -- its flows cannot be loaded or '
+                             'synced (names were read from source for this check)')
+
+        # --- NotificationTemplate: what sync_meta_templates pushes to Meta -------------
+        rows, counts = [], Counter()
+        for t in NotificationTemplate.objects.all().order_by('created_at'):
+            body = t.message_body or ''
+            buttons = json.dumps(t.buttons or [], default=str)
+            if t.name in self.code_templates:
+                status = 'matches_code' if norm_text(body) in self.code_templates[t.name] else 'EDITED'
+            elif self._is_our_template_name(t.name):
+                status = 'legacy_name'
+            else:
+                status = 'NOT_IN_CODE'
+            bad_domains = self._foreign_domains(body + ' ' + buttons)
+            ssti = bool(SSTI_RE.search(body))
+            counts[status] += 1
+            row = {'status': status, 'name': t.name, 'created_at': t.created_at, 'updated_at': t.updated_at,
+                   'sync_status': t.sync_status, 'meta_template_id': t.meta_template_id,
+                   'foreign_link_domains': ' '.join(bad_domains), 'ssti_marker': ssti,
+                   'admin_history': self._admin_history('notificationtemplate', t.pk),
+                   'body_preview': norm_text(body)[:200]}
+            rows.append(row)
+            pending = t.sync_status != 'disabled' and not t.meta_template_id
+            if status == 'NOT_IN_CODE' or bad_domains or ssti:
+                why = []
+                if status == 'NOT_IN_CODE':
+                    why.append('no code defines this name')
+                if bad_domains:
+                    why.append(f'links to {", ".join(bad_domains)}')
+                if ssti:
+                    why.append('contains a Jinja injection payload')
+                self._line(BAD, f"NotificationTemplate '{t.name}' (created {t.created_at:%Y-%m-%d %H:%M}, "
+                                f"updated {t.updated_at:%Y-%m-%d %H:%M}): {'; '.join(why)}"
+                                + ('  [NOT YET ON META: next sync_meta_templates would publish it]' if pending else
+                                   f'  [on Meta as id {t.meta_template_id}]' if t.meta_template_id else ''), 'H2')
+                self._line(INFO, f"    admin history: {row['admin_history']}  body: {row['body_preview'][:120]!r}")
+            elif status == 'EDITED':
+                self._line(WARN, f"NotificationTemplate '{t.name}' body differs from the repo definition "
+                                 f"(updated {t.updated_at:%Y-%m-%d %H:%M}, admin history: {row['admin_history']})",
+                           'H2')
+        self._line(INFO, 'NotificationTemplate rows: ' + (', '.join(f'{k}={v}' for k, v in counts.most_common())
+                                                          or 'none'))
+        if rows:
+            self._write_csv('db_notification_templates.csv', rows, list(rows[0].keys()))
+        if not any(r['status'] in ('NOT_IN_CODE', 'EDITED') or r['foreign_link_domains'] or r['ssti_marker']
+                   for r in rows):
+            self._line(OK, 'Every NotificationTemplate row is defined in the repo with unmodified content.')
+
+        # --- Templates referenced from bot flow steps -----------------------------------
+        refs = []
+        for step in FlowStep.objects.select_related('flow'):
+            cfg = step.config or {}
+            names = []
+            tpl = cfg.get('template') if isinstance(cfg, dict) else None
+            if isinstance(tpl, dict) and tpl.get('name'):
+                names.append(tpl['name'])
+            for action in (cfg.get('actions_to_run') or []) if isinstance(cfg, dict) else []:
+                params = (action or {}).get('params_template') or {}
+                if isinstance(params, dict) and params.get('template_name'):
+                    names.append(params['template_name'])
+            for n in names:
+                if '{' in str(n):
+                    continue  # resolved at runtime
+                if not self._is_our_template_name(n) and VERSION_SUFFIX_RE.sub('', n) not in self.code_templates:
+                    refs.append((step, n))
+            bad_domains = self._foreign_domains(json.dumps(cfg, default=str))
+            if bad_domains:
+                self._line(WARN, f"flow step {step.flow.name}/{step.name} links to {', '.join(bad_domains)} "
+                                 f"(updated {step.updated_at:%Y-%m-%d %H:%M})", 'H2')
+        for step, n in refs:
+            if n in self.code_flow_template_refs:
+                self._line(WARN, f"repo bug, not an attack: flow step {step.flow.name}/{step.name} sends template "
+                                 f"'{n}', which the repo's own flow definition references but no template "
+                                 f"definition provides (typo?) -- these notifications silently fail")
+            else:
+                self._line(BAD, f"flow step {step.flow.name}/{step.name} sends template '{n}' that no code defines "
+                                f"(updated {step.updated_at:%Y-%m-%d %H:%M})", 'H2')
+        if not refs:
+            self._line(OK, 'Flow steps only reference templates defined in the repo.')
+
+        # --- Bot flows and WhatsApp Flows -------------------------------------------------
+        unknown_flows = Flow.objects.exclude(name__in=self.code_flow_names)
+        for f in unknown_flows:
+            self._line(WARN, f"bot flow '{f.name}' active={f.is_active} is not in flows/definitions "
+                             f"(created {f.created_at:%Y-%m-%d}, updated {f.updated_at:%Y-%m-%d %H:%M}) -- "
+                             f"fine if built in the bot builder, otherwise investigate", 'H2')
+        if not unknown_flows.exists():
+            self._line(OK, 'Every bot flow in the DB is defined in flows/definitions.')
+        for wf in WhatsAppFlow.objects.all():
+            known = wf.name in self.code_waflow_names
+            bad_domains = self._foreign_domains(json.dumps(wf.flow_json or {}, default=str))
+            if not known or bad_domains:
+                self._line(BAD, f"WhatsAppFlow '{wf.name}' flow_id={wf.flow_id} sync={wf.sync_status}: "
+                                + ('not defined in code' if not known else '')
+                                + (f" links to {', '.join(bad_domains)}" if bad_domains else ''), 'H2')
+
     def check_template_webhooks(self):
         from meta_integration.models import WebhookEventLog
         known_names = {r['name'] for r in self.meta_templates if r['origin'] != 'FOREIGN'}
@@ -486,8 +743,8 @@ class Command(BaseCommand):
         for e in events.iterator():
             p = e.payload or {}
             name = p.get('message_template_name', '')
-            foreign = bool(name) and name not in known_names and base_name(name) not in HISTORIC_BASE_NAMES \
-                and not name.startswith(('pfungwa_', 'hanna_', 'sample_', 'hello_world'))
+            foreign = bool(name) and name not in known_names and not self._is_our_template_name(name) \
+                and not name.startswith(('sample_', 'hello_world'))
             rows.append({'received_at': e.received_at, 'template': name, 'event': p.get('event'),
                          'language': p.get('message_template_language'), 'reason': p.get('reason'),
                          'template_id': p.get('message_template_id'), 'foreign': foreign})
@@ -570,14 +827,9 @@ class Command(BaseCommand):
 
     def check_app_sends(self):
         from conversations.models import Broadcast, Message
-        from notifications.models import NotificationTemplate
-        foreign_names = {r['name'] for r in self.meta_templates if r['origin'] == 'FOREIGN'}
 
         def is_foreign(name):
-            if foreign_names:
-                return name in foreign_names
-            return bool(name) and base_name(name) not in HISTORIC_BASE_NAMES and \
-                not name.startswith(('pfungwa_', 'hanna_', 'hello_world', 'sample_'))
+            return bool(name) and (name in self.meta_foreign_names or not self._is_our_template_name(name))
 
         sent = Counter()
         for payload in (Message.objects.filter(direction='out', message_type='template', timestamp__gte=self.since)
@@ -598,14 +850,6 @@ class Command(BaseCommand):
                        f"broadcast '{b.name}' template={b.template_name} by={getattr(b.created_by, 'username', None)} "
                        f"at={b.created_at:%Y-%m-%d %H:%M} recipients={b.total_recipients}",
                        'H2' if foreign else None)
-
-        rogue = [t for t in NotificationTemplate.objects.all() if is_foreign(t.name)
-                 and base_name(t.name) not in HISTORIC_BASE_NAMES]
-        for t in rogue:
-            self._line(WARN, f"NotificationTemplate row with unfamiliar name '{t.name}' "
-                             f"(updated {t.updated_at:%Y-%m-%d}) -- sync_meta_templates would push it", 'H2')
-        if not rogue:
-            self._line(OK, 'No unfamiliar NotificationTemplate rows in the DB.')
 
     def check_accounts(self):
         from django.contrib.admin.models import LogEntry
