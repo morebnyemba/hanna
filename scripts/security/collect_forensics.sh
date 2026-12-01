@@ -4,6 +4,8 @@
 #
 #   sudo bash scripts/security/collect_forensics.sh            # 60 days
 #   sudo bash scripts/security/collect_forensics.sh 90         # 90 days
+#   sudo bash scripts/security/collect_forensics.sh 400        # back to the
+#        Dec-2025 React2Shell window, if containers were not recreated since
 #
 # RUN THIS BEFORE `docker compose up -d`, `down`, a rebuild or a reboot:
 # recreating a container throws away its `docker logs`, which is where the
@@ -135,6 +137,61 @@ for c in $ALL_CONTAINERS; do
 done
 grep -Eiq "$MINER_RE" "$OUT/52_container_processes.txt" "$OUT/53_container_tmp_dirs.txt" 2>/dev/null && \
   flag RED "Miner/implant names inside a container (52_/53_ files)"
+
+# --- 5b. Frontends: Next.js server (React2Shell era) and filesystem drift -----
+# next@16.0.1 shipped 2025-10-30..2026-01-20. CVE-2025-55182 / GHSA-9qr9-h5gf-34mp
+# (unauthenticated RCE in the React flight protocol, CVSS 10) was disclosed
+# 2025-12-03 and mass-exploited within hours; fixed in next 16.0.7. A container
+# that was not rebuilt kept running the old image even after the repo moved on.
+NEXT=hanna_management_frontend_nextjs
+ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+if running "$NEXT"; then
+  next_v=$(docker exec "$NEXT" node -p "require('next/package.json').version" 2>/dev/null | tr -d '\r')
+  react_v=$(docker exec "$NEXT" node -p "require('react/package.json').version" 2>/dev/null | tr -d '\r')
+  img=$(docker inspect -f '{{.Image}}' "$NEXT" 2>/dev/null)
+  img_created=$(docker inspect -f '{{.Created}}' "$img" 2>/dev/null | cut -c1-19)
+  started=$(docker inspect -f '{{.State.StartedAt}}' "$NEXT" 2>/dev/null | cut -c1-19)
+  echo "next=$next_v react=$react_v image_built=$img_created container_started=$started" >"$OUT/55_nextjs_runtime.txt"
+  if [ -n "$next_v" ] && ver_lt "$next_v" "16.0.7"; then
+    flag RED "Next.js container is RUNNING next@$next_v -- still vulnerable to unauthenticated RCE (React2Shell, fixed 16.0.7). Image built $img_created"
+  elif [ -n "$next_v" ] && ver_lt "$next_v" "16.4.5"; then
+    flag WARN "Next.js container runs next@$next_v: React2Shell fixed, but later advisories (image-optimizer RCE, proxy bypass, SSRF) are fixed only in >=16.4.5"
+  fi
+  if [ -n "$img_created" ] && [ "$(printf '%s\n%s\n' "$img_created" "2026-01-20" | sort | head -1)" = "$img_created" ]; then
+    flag RED "Next.js image was built $img_created, before the 2026-01-20 upgrade: it ran a React2Shell-vulnerable build during mass exploitation"
+  fi
+  docker logs --since "$SINCE" "$NEXT" >"$OUT/56_nextjs.log" 2>&1 || true
+  grep -nE 'child_process|execSync|spawnSync|mainModule|process\.binding|/bin/(ba)?sh|wget |curl |base64 -d|chmod \+x|NEXT_REDIRECT;|"digest"' \
+    "$OUT/56_nextjs.log" >"$OUT/57_nextjs_exploit_traces.log" || true
+  [ -s "$OUT/57_nextjs_exploit_traces.log" ] && \
+    flag RED "Next.js logs contain command-execution traces (57_nextjs_exploit_traces.log) -- likely React2Shell exploitation"
+fi
+# React2Shell probes are POSTs (with a Next-Action header) to Next.js page paths.
+# Django/API paths are excluded; whatever is left was aimed at the Next.js app.
+if [ -s "$OUT/40_nginx_access.log" ]; then
+  grep -E '"POST ' "$OUT/40_nginx_access.log" \
+    | grep -vE '"POST /(crm-api|django-admin|api|webhook|meta|ws|media|static|paynow|flows)/' \
+    >"$OUT/58_post_to_nextjs_paths.log" || true
+  awk '{print $1}' "$OUT/58_post_to_nextjs_paths.log" | sort | uniq -c | sort -rn | head -50 >"$OUT/59_post_to_nextjs_by_ip.txt"
+  n=$(wc -l <"$OUT/58_post_to_nextjs_paths.log")
+  [ "$n" -gt 0 ] && flag WARN "$n POST requests to non-API paths (React2Shell probe pattern) -- see 58_/59_; first: $(head -1 "$OUT/58_post_to_nextjs_paths.log" | grep -oE '\[[^]]+\]')"
+fi
+
+# Files added/changed inside each container since its image was built. Anything
+# outside caches/data dirs (a dropped binary, edited code, new cron) is a red flag.
+for c in $ALL_CONTAINERS; do
+  running "$c" || continue
+  docker diff "$c" 2>/dev/null | sed "s|^|$c |" >>"$OUT/54_container_fs_drift_all.txt" || true
+done
+grep -vE ' (/app/\.next/cache|/app/staticfiles|/app/mediafiles|/app/forensics_reports|/srv/www/media|/var/cache/nginx|/var/run|/run|/tmp/nginx|/var/lib/postgresql/data|/data|/root/\.(npm|cache)|/home/node/\.npm|/var/lib/nginx|/etc/letsencrypt|/var/www/letsencrypt)' \
+  "$OUT/54_container_fs_drift_all.txt" 2>/dev/null \
+  | grep -vE '__pycache__|\.pyc$|celerybeat-schedule|/app/[^/]+/migrations/|^[^ ]+ C /(tmp|var|var/lib|root|etc|app|usr|usr/share|home|home/node)$' \
+  >"$OUT/54_container_fs_drift_suspicious.txt" || true
+if grep -qE ' A /(tmp|var/tmp|dev/shm|usr|bin|sbin|etc/cron|root/\.ssh)|\.(sh|so|elf)$|'"$MINER_RE" "$OUT/54_container_fs_drift_suspicious.txt"; then
+  flag RED "Executable/persistence files were added inside a container after it started (54_container_fs_drift_suspicious.txt)"
+elif [ -s "$OUT/54_container_fs_drift_suspicious.txt" ]; then
+  flag WARN "Unexpected file changes inside containers -- review 54_container_fs_drift_suspicious.txt"
+fi
 
 # --- 6. Host persistence and logins -------------------------------------------
 run 60_top_cpu.txt sh -c 'ps aux --sort=-%cpu | head -30'
