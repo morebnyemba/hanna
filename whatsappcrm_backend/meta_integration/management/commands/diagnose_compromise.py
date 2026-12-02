@@ -314,6 +314,8 @@ class Command(BaseCommand):
                         continue
                     for attr, name in re.findall(r'^([A-Z_]+)\s*=\s*\{\s*["\']name["\']\s*:\s*["\']([^"\']+)', src, re.M):
                         (self.code_waflow_names if attr.endswith('_METADATA') else self.code_flow_names).add(name)
+                    for block in re.findall(r'^[A-Z_]+_METADATA\s*=\s*\{(.*?)^\}', src, re.M | re.S):
+                        self.code_waflow_names |= set(re.findall(r'["\']friendly_name["\']\s*:\s*["\']([^"\']+)', block))
                     self.code_flow_template_refs |= set(re.findall(r'["\']template_name["\']\s*:\s*["\']([^"\'{]+)', src))
                     code_domains |= url_domains(src)
                     continue
@@ -322,6 +324,8 @@ class Command(BaseCommand):
                         continue
                     if attr.endswith('_METADATA'):
                         self.code_waflow_names.add(val['name'])
+                        if isinstance(val.get('friendly_name'), str):
+                            self.code_waflow_names.add(val['friendly_name'])
                     elif 'steps' in val:
                         self.code_flow_names.add(val['name'])
                         dumped = json.dumps(val, default=str)
@@ -609,18 +613,22 @@ class Command(BaseCommand):
             return
         from flows.models import WhatsAppFlow
         db_ids = set(WhatsAppFlow.objects.exclude(flow_id__isnull=True).values_list('flow_id', flat=True))
-        suffix = getattr(settings, 'META_SYNC_VERSION_SUFFIX', '')
-        foreign = []
+        foreign, old_versions = [], 0
         for f in flows_:
             name = f.get('name', '')
-            stripped = name[:-len(suffix) - 1] if suffix and name.endswith('_' + suffix) else VERSION_SUFFIX_RE.sub('', name)
+            stripped = re.sub(r'_v\d+[._]\d+$', '', name)  # _v1_04 and the pre-Nov-2025 _v1.02 form
             ours = str(f.get('id')) in db_ids or stripped in self.code_waflow_names or name in self.code_waflow_names
             if not ours:
                 foreign.append(f)
+            elif f.get('status') == 'DEPRECATED' and str(f.get('id')) not in db_ids:
+                old_versions += 1
+                continue  # an older version of one of ours, retired by sync_whatsapp_flows
             self._line(INFO if ours else BAD,
                        f"flow '{name}' id={f.get('id')} status={f.get('status')} categories={f.get('categories')} "
                        f"updated={f.get('updated_at', '?')}" + ('' if ours else '  <-- not defined in this codebase'),
                        None if ours else 'H1')
+        if old_versions:
+            self._line(INFO, f'{old_versions} deprecated older versions of our own flows (expected after re-syncs).')
         if not flows_:
             self._line(INFO, 'No WhatsApp Flows on the WABA.')
         elif not foreign:
