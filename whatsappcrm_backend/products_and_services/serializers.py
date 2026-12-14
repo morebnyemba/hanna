@@ -6,13 +6,37 @@ from .models import (
     Wishlist, WishlistItem,
 )
 from django.contrib.auth import get_user_model
+from .sections import build_category_section_map
 
 User = get_user_model()
 
+def _section_map(serializer):
+    """
+    Category -> shop section map, built once per serialization pass.
+
+    Stored on the root serializer's context so a list of N products costs one
+    category query in total, not one per product.
+    """
+    ctx = serializer.context
+    section_map = ctx.get('_shop_section_map') if isinstance(ctx, dict) else None
+    if section_map is None:
+        section_map = build_category_section_map()
+        if isinstance(ctx, dict):
+            ctx['_shop_section_map'] = section_map
+    return section_map
+
+
 class ProductCategorySerializer(serializers.ModelSerializer):
+    # Read-only: the shop section (solar, appliances, phones, ...) this category
+    # belongs to via its root ancestor, or null.
+    section = serializers.SerializerMethodField()
+
     class Meta:
         model = ProductCategory
         fields = '__all__'
+
+    def get_section(self, obj):
+        return _section_map(self).get(obj.pk)
 
 
 class ProductTagSerializer(serializers.ModelSerializer):
@@ -57,10 +81,16 @@ class ProductSerializer(serializers.ModelSerializer):
     discount_percent = serializers.SerializerMethodField()
     avg_rating = serializers.SerializerMethodField()
     review_count = serializers.SerializerMethodField()
+    section = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = '__all__'
+
+    def get_section(self, obj):
+        if not obj.category_id:
+            return None
+        return _section_map(self).get(obj.category_id)
 
     def get_discount_percent(self, obj):
         if obj.compare_at_price and obj.price and obj.compare_at_price > obj.price:

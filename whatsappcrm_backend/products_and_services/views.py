@@ -5,7 +5,12 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
-from django.db.models import Count, Q
+import logging
+
+from django.db import transaction
+from django.db.models import Count, Q, ProtectedError, RestrictedError
+from django.utils import timezone
+from django.utils.text import slugify
 from .models import Product, ProductCategory, SerializedItem, Cart, CartItem, ItemLocationHistory, SolarPackage, ProductReview, StockNotification, Coupon, ProductImage
 from .serializers import (
     ProductSerializer,
@@ -48,11 +53,89 @@ from .serializers import (
     ProductImageSerializer,
 )
 from .services import ItemTrackingService
+from .sections import (
+    SHOP_SECTIONS, build_category_section_map, category_ids_for_sections, section_for_slug,
+    ensure_section_categories,
+)
+from .tasks import hide_products_in_meta_catalog
 from django.contrib.auth import get_user_model
 from users.permissions import IsRetailer, IsRetailerOrAdmin, IsRetailerBranch, IsRetailerBranchOrAdmin
 from meta_integration.catalog_service import MetaCatalogService
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
+
+
+BULK_MAX_IDS = 500
+
+
+def _parse_bulk_ids(data):
+    """Validate {"ids": [...]} -> (deduplicated ordered int list, error_or_None)."""
+    raw = data.get('ids') if hasattr(data, 'get') else None
+    if not isinstance(raw, list) or not raw:
+        return None, '"ids" must be a non-empty list.'
+    if len(raw) > BULK_MAX_IDS:
+        return None, f'At most {BULK_MAX_IDS} ids per request.'
+    ids = []
+    for value in raw:
+        if isinstance(value, bool):
+            return None, 'ids must be integers.'
+        try:
+            ids.append(int(value))
+        except (TypeError, ValueError):
+            return None, 'ids must be integers.'
+    return list(dict.fromkeys(ids)), None
+
+
+def _as_bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ('1', 'true', 'yes', 'on')
+    return bool(value)
+
+
+def _describe_protected(exc):
+    """Turn a ProtectedError into 'Used in 3 order item(s), 1 serialized item(s)'."""
+    counts = {}
+    for obj in getattr(exc, 'protected_objects', []) or []:
+        label = obj._meta.verbose_name
+        counts[label] = counts.get(label, 0) + 1
+    if not counts:
+        return 'Referenced by other records'
+    return 'Used in ' + ', '.join(f'{n} {label}(s)' for label, n in sorted(counts.items()))
+
+
+def _snapshot_product_cascades(product_ids):
+    """
+    What else disappears with these products (all CASCADE relations an admin
+    would care about): solar package memberships, product-specific warranty
+    rules, and child modules not themselves selected.
+    """
+    from warranty.models import WarrantyRule
+    from .models import SolarPackageProduct
+
+    packages, rules, modules = {}, {}, {}
+    for pid, pkg in SolarPackageProduct.objects.filter(product_id__in=product_ids).values_list(
+            'product_id', 'solar_package__name'):
+        packages.setdefault(pid, []).append(pkg)
+    for pid in WarrantyRule.objects.filter(product_id__in=product_ids).values_list('product_id', flat=True):
+        rules[pid] = rules.get(pid, 0) + 1
+    for parent_id, name in (Product.objects.filter(parent_product_id__in=product_ids)
+                            .exclude(id__in=product_ids).values_list('parent_product_id', 'name')):
+        modules.setdefault(parent_id, []).append(name)
+    return {'packages': packages, 'rules': rules, 'modules': modules}
+
+
+def _side_effects_for(snapshot, deleted_ids):
+    deleted = set(deleted_ids)
+    return {
+        'removed_from_solar_packages': sorted({
+            pkg for pid, pkgs in snapshot['packages'].items() if pid in deleted for pkg in pkgs
+        }),
+        'warranty_rules_deleted': sum(n for pid, n in snapshot['rules'].items() if pid in deleted),
+        'modules_deleted': sorted({
+            name for pid, names in snapshot['modules'].items() if pid in deleted for name in names
+        }),
+    }
 
 
 class ProductViewSet(viewsets.ModelViewSet):
@@ -70,7 +153,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         queryset = (
             Product.objects
             .select_related('category')
-            .prefetch_related('images', 'tags', 'variants', 'reviews')
+            .prefetch_related('images', 'tags', 'variants', 'reviews', 'compatible_products')
             .all()
         )
 
@@ -84,6 +167,14 @@ class ProductViewSet(viewsets.ModelViewSet):
         category_id = self.request.query_params.get('category_id')
         if category_id:
             queryset = queryset.filter(category_id=category_id)
+
+        # Allow filtering by shop section (solar, appliances, phones, ...):
+        # every product whose category sits anywhere under that section's root.
+        # Comma-separated for several sections at once.
+        section = self.request.query_params.get('section')
+        if section:
+            keys = [k.strip().lower() for k in section.split(',') if k.strip()]
+            queryset = queryset.filter(category_id__in=category_ids_for_sections(keys))
 
         # Allow filtering by is_active
         is_active = self.request.query_params.get('is_active')
@@ -104,12 +195,130 @@ class ProductViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         """
-        Allow public read access (list, retrieve) for products.
-        Require authentication for write operations (create, update, delete).
+        Public read access (list, retrieve). Every write — create, update,
+        delete, bulk operations, Meta catalog actions — is staff-only: client,
+        retailer and technician accounts are authenticated too, and must not be
+        able to edit or delete the catalogue. (Manufacturers manage their own
+        products through /crm-api/manufacturer/products/.)
         """
         if self.action in ['list', 'retrieve']:
             return [permissions.AllowAny()]
-        return [permissions.IsAuthenticated()]
+        return [permissions.IsAdminUser()]
+
+    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    def bulk_delete(self, request):
+        """
+        POST /crm-api/products/products/bulk-delete/
+        Body: {"ids": [1, 2, 3], "archive_protected": true, "dry_run": false}
+
+        Products referenced by order history or serialized stock are PROTECTed
+        by the database: deleting them would mean destroying sales records.
+        With `archive_protected` (default true) they are instead deactivated
+        and unpublished — gone from the shop and hidden in the WhatsApp
+        catalogue, while past orders and warranties stay intact.
+
+        `dry_run: true` performs the exact same work inside a transaction and
+        rolls it back, so the preview cannot drift from what a real run does.
+        Meta catalogue clean-up is only queued after a real commit.
+
+        Response: {deleted, archived, blocked, not_found, side_effects, dry_run}
+        """
+        ids, error = _parse_bulk_ids(request.data)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+        archive_protected = _as_bool(request.data.get('archive_protected', True))
+        dry_run = _as_bool(request.data.get('dry_run', False))
+
+        products = {p.pk: p for p in Product.objects.filter(id__in=ids)}
+        deleted, archived, blocked = [], [], []
+        # Snapshot cascades *before* deleting: afterwards those rows are gone.
+        cascade_snapshot = _snapshot_product_cascades(list(products))
+
+        with transaction.atomic():
+            for pk in ids:
+                product = products.get(pk)
+                if product is None:
+                    continue
+                try:
+                    # Savepoint per product: a protected one never undoes the others.
+                    with transaction.atomic():
+                        product.delete()
+                    deleted.append(pk)
+                except (ProtectedError, RestrictedError) as exc:
+                    entry = {'id': pk, 'name': product.name, 'reason': _describe_protected(exc)}
+                    (archived if archive_protected else blocked).append(entry)
+
+            side_effects = _side_effects_for(cascade_snapshot, deleted)
+
+            if archived:
+                archived_ids = [a['id'] for a in archived]
+                # queryset.update() on purpose: it skips post_save, which would
+                # otherwise make one synchronous Meta API call per product.
+                Product.objects.filter(id__in=archived_ids).update(
+                    is_active=False, published=False, featured=False, updated_at=timezone.now(),
+                )
+                transaction.on_commit(lambda: hide_products_in_meta_catalog.delay(archived_ids))
+
+            if dry_run:
+                transaction.set_rollback(True)
+
+        if not dry_run:
+            logger.info(
+                "User %s bulk product delete: deleted=%s archived=%s blocked=%s",
+                request.user.pk, deleted, [a['id'] for a in archived], [b['id'] for b in blocked],
+            )
+        return Response({
+            'dry_run': dry_run,
+            'deleted': deleted,
+            'archived': archived,
+            'blocked': blocked,
+            'not_found': [pk for pk in ids if pk not in products],
+            'side_effects': side_effects,
+        })
+
+    @action(detail=False, methods=['post'], url_path='bulk-update')
+    def bulk_update(self, request):
+        """
+        POST /crm-api/products/products/bulk-update/
+        Body: {"ids": [1, 2, 3], "changes": {"category_id": 7, "published": true}}
+
+        Allowed changes: category_id (int or null), published, featured.
+        Used to move existing products into a new section (e.g. Appliances)
+        and to publish/unpublish many products at once.
+        """
+        ids, error = _parse_bulk_ids(request.data)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+
+        changes = request.data.get('changes')
+        if not isinstance(changes, dict) or not changes:
+            return Response({'error': '"changes" must be a non-empty object.'}, status=status.HTTP_400_BAD_REQUEST)
+        unknown = set(changes) - {'category_id', 'published', 'featured'}
+        if unknown:
+            return Response({'error': f'Unsupported field(s): {", ".join(sorted(unknown))}.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        updates = {}
+        if 'category_id' in changes:
+            cat_id = changes['category_id']
+            if cat_id is not None:
+                try:
+                    cat_id = int(cat_id)
+                except (TypeError, ValueError):
+                    return Response({'error': 'category_id must be an integer or null.'}, status=status.HTTP_400_BAD_REQUEST)
+                if not ProductCategory.objects.filter(pk=cat_id).exists():
+                    return Response({'error': f'Category {cat_id} does not exist.'}, status=status.HTTP_400_BAD_REQUEST)
+            updates['category_id'] = cat_id
+        for flag in ('published', 'featured'):
+            if flag in changes:
+                if not isinstance(changes[flag], bool):
+                    return Response({'error': f'{flag} must be true or false.'}, status=status.HTTP_400_BAD_REQUEST)
+                updates[flag] = changes[flag]
+
+        updates['updated_at'] = timezone.now()
+        updated = Product.objects.filter(id__in=ids).update(**updates)
+        logger.info("User %s bulk product update %s on %s", request.user.pk, changes, ids)
+        return Response({'updated': updated, 'not_found': max(len(ids) - updated, 0)})
 
     @action(detail=True, methods=['post'], url_path='meta-sync')
     def meta_sync(self, request, pk=None):
@@ -439,12 +648,93 @@ class ProductCategoryViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         """
-        Allow public read access (list, retrieve) for categories.
-        Require authentication for write operations (create, update, delete).
+        Public read access (list, retrieve, sections); all writes are staff-only.
         """
-        if self.action in ['list', 'retrieve']:
+        if self.action in ['list', 'retrieve', 'sections']:
             return [permissions.AllowAny()]
-        return [permissions.IsAuthenticated()]
+        return [permissions.IsAdminUser()]
+
+    @action(detail=False, methods=['get'], url_path='sections')
+    def sections(self, request):
+        """
+        GET /crm-api/products/categories/sections/
+
+        The storefront sections and the root category that backs each one
+        (null if it has not been created yet — run `seed_shop_sections`).
+        """
+        section_map = build_category_section_map()
+        roots = {
+            section_map.get(c.pk): c
+            for c in ProductCategory.objects.filter(parent__isnull=True)
+            if section_map.get(c.pk)
+        }
+        data = []
+        for key, spec in SHOP_SECTIONS.items():
+            root = roots.get(key)
+            data.append({
+                'key': key,
+                'name': spec['name'],
+                'category_id': root.pk if root else None,
+                'category_name': root.name if root else None,
+            })
+        return Response(data)
+
+    @action(detail=False, methods=['post'], url_path='sections/create-missing')
+    def create_missing_sections(self, request):
+        """
+        POST /crm-api/products/categories/sections/create-missing/
+
+        Same as `manage.py seed_shop_sections`: creates any missing top-level
+        section categories. Idempotent; staff only.
+        """
+        with transaction.atomic():
+            report = ensure_section_categories()
+        logger.info("User %s ran create-missing-sections: %s", request.user.pk, report)
+        return Response(report)
+
+    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    def bulk_delete(self, request):
+        """
+        POST /crm-api/products/categories/bulk-delete/
+        Body: {"ids": [1, 2, 3], "dry_run": false}
+
+        Products in a deleted category are kept and become uncategorised, and
+        sub-categories move up to the top level (both SET_NULL). Warranty rules
+        attached to the category are deleted with it (CASCADE) — reported in
+        `side_effects` so the admin sees it before confirming.
+        """
+        from warranty.models import WarrantyRule
+
+        ids, error = _parse_bulk_ids(request.data)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+        dry_run = _as_bool(request.data.get('dry_run', False))
+
+        found = list(ProductCategory.objects.filter(id__in=ids).annotate(n_products=Count('products')))
+        found_ids = sorted(c.pk for c in found)
+        side_effects = {
+            'products_uncategorised': sum(c.n_products for c in found),
+            'subcategories_moved_to_top_level': ProductCategory.objects
+                .filter(parent_id__in=found_ids).exclude(id__in=found_ids).count(),
+            'warranty_rules_deleted': WarrantyRule.objects.filter(product_category_id__in=found_ids).count(),
+            # Deleting a section's root category removes that shop section.
+            'shop_sections_removed': sorted({
+                section_for_slug(slugify(c.name)) for c in found if c.parent_id is None
+            } - {None}),
+        }
+
+        if not dry_run:
+            with transaction.atomic():
+                ProductCategory.objects.filter(id__in=found_ids).delete()
+            logger.info("User %s bulk-deleted categories %s", request.user.pk, found_ids)
+
+        return Response({
+            'dry_run': dry_run,
+            'deleted': found_ids,
+            'not_found': sorted(set(ids) - set(found_ids)),
+            'side_effects': side_effects,
+        })
+
 
 class SerializedItemViewSet(viewsets.ModelViewSet):
     queryset = SerializedItem.objects.all()

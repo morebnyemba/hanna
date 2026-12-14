@@ -122,7 +122,7 @@ class ProductAdmin(admin.ModelAdmin):
     list_editable = ('published',)
     search_fields = ('name', 'sku', 'barcode', 'description', 'brand', 'zoho_item_id')
     list_filter = ('product_type', 'category', 'is_active', 'published', 'country_of_origin', 'brand')
-    actions = ['reset_meta_sync_attempts', 'sync_to_meta_catalog', 'set_meta_visibility_published', 'set_meta_visibility_hidden', 'sync_selected_items', 'publish_to_shop', 'unpublish_from_shop']
+    actions = ['reset_meta_sync_attempts', 'sync_to_meta_catalog', 'set_meta_visibility_published', 'set_meta_visibility_hidden', 'sync_selected_items', 'publish_to_shop', 'unpublish_from_shop', 'archive_products']
     ordering = ('name',)
     inlines = [ProductImageInline]
 
@@ -218,6 +218,23 @@ class ProductAdmin(admin.ModelAdmin):
             f'{count} product(s) unpublished from the shop.',
             messages.SUCCESS
         )
+
+    @admin.action(description="Archive selected (use for products that were sold and cannot be deleted)")
+    def archive_products(self, request, queryset):
+        """
+        Deactivate + unpublish, and hide in the WhatsApp catalogue. The
+        alternative to "Delete selected" for products that order history or
+        serialized stock still reference (those are PROTECTed from deletion).
+        """
+        from django.db import transaction
+        from django.utils import timezone
+        from .tasks import hide_products_in_meta_catalog
+
+        ids = list(queryset.values_list('id', flat=True))
+        count = queryset.update(is_active=False, published=False, featured=False, updated_at=timezone.now())
+        transaction.on_commit(lambda: hide_products_in_meta_catalog.delay(ids))
+        self.message_user(request, f'{count} product(s) archived: hidden from the shop and WhatsApp catalogue.',
+                          messages.SUCCESS)
 
     @admin.action(description='Sync selected products to Meta Catalog')
     def sync_to_meta_catalog(self, request, queryset):
