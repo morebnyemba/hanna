@@ -8,6 +8,7 @@ import logging
 import threading
 from datetime import timedelta
 from django.db.models.signals import post_save, post_delete
+from django.db import transaction
 from django.dispatch import receiver
 from django.utils import timezone
 from .models import Product, ProductImage
@@ -221,48 +222,23 @@ def sync_product_to_meta_catalog(sender, instance, created, **kwargs):
 @receiver(post_delete, sender=Product)
 def delete_product_from_meta_catalog(sender, instance, **kwargs):
     """
-    Delete product from Meta Catalog when a Product is deleted.
-    
-    Args:
-        sender: The model class (Product)
-        instance: The actual Product instance being deleted
-        **kwargs: Additional keyword arguments
+    Remove a deleted Product from the Meta Catalog.
+
+    The Graph API call runs in a Celery task enqueued *after commit*: a bulk
+    delete no longer makes one blocking HTTP call per product inside the
+    request, and a rolled-back delete never removes the item from Meta.
     """
-    # Import here to avoid circular imports
-    from meta_integration.catalog_service import MetaCatalogService
-    
-    # Only attempt deletion if the product was synced to catalog
     if not instance.whatsapp_catalog_id:
-        logger.info(
-            f"Product '{instance.name}' (ID: {instance.id}) has no catalog ID. "
-            "No deletion needed from Meta Catalog."
-        )
         return
-    
-    try:
-        catalog_service = MetaCatalogService()
-        logger.info(
-            f"Deleting product from Meta Catalog: '{instance.name}' "
-            f"(ID: {instance.id}, Catalog ID: {instance.whatsapp_catalog_id})"
-        )
-        response = catalog_service.delete_product_from_catalog(instance)
-        logger.info(
-            f"Successfully deleted product from Meta Catalog. "
-            f"Response: {response}"
-        )
-    except ValueError as e:
-        # Configuration errors
-        logger.error(
-            f"Configuration error deleting product '{instance.name}' "
-            f"(ID: {instance.id}): {str(e)}"
-        )
-    except Exception as e:
-        # Network errors, API errors, etc.
-        logger.error(
-            f"Error deleting product '{instance.name}' (ID: {instance.id}) "
-            f"from Meta Catalog: {str(e)}",
-            exc_info=True
-        )
+
+    from .tasks import delete_meta_catalog_entries
+
+    entry = {'catalog_id': instance.whatsapp_catalog_id, 'name': instance.name}
+    logger.info(
+        "Queueing Meta Catalog deletion for '%s' (ID: %s, Catalog ID: %s)",
+        instance.name, instance.pk, instance.whatsapp_catalog_id,
+    )
+    transaction.on_commit(lambda: delete_meta_catalog_entries.delay([entry]))
 
 
 # ============================================================================

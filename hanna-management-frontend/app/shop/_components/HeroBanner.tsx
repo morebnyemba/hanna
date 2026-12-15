@@ -1,6 +1,8 @@
 'use client';
 
-import { FiSun, FiWifi, FiPackage, FiShield, FiMessageCircle, FiChevronRight } from 'react-icons/fi';
+import Link from 'next/link';
+import { FiSun, FiWifi, FiPackage, FiMonitor, FiMessageCircle, FiChevronRight, FiSmartphone } from 'react-icons/fi';
+import { TbFridge } from 'react-icons/tb';
 
 interface HeroBannerProps {
   whatsappNumber: string;
@@ -9,7 +11,7 @@ interface HeroBannerProps {
 
 export default function HeroBanner({ whatsappNumber, onShopNow }: HeroBannerProps) {
   const waLink = whatsappNumber
-    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent('Hi, I would like a free quote on a solar system or furniture.')}`
+    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent('Hi, I would like a quote — I am interested in your products.')}`
     : null;
 
   return (
@@ -29,11 +31,11 @@ export default function HeroBanner({ whatsappNumber, onShopNow }: HeroBannerProp
             Zimbabwe's Premium Shop
           </div>
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-purple-900 leading-tight mb-3">
-            Solar, Furniture &amp; Tech —<br className="hidden sm:block" />
+            Solar, Appliances, Phones &amp; More —<br className="hidden sm:block" />
             <span className="text-orange-500">Delivered to Your Door</span>
           </h1>
           <p className="text-gray-600 text-base sm:text-lg max-w-lg mx-auto md:mx-0 mb-6">
-            Solar systems, Starlink, custom furniture and more. Trusted by thousands across Zimbabwe.
+            Solar systems, home appliances, smartphones, Starlink and furniture. Trusted by thousands across Zimbabwe.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center md:justify-start">
@@ -64,17 +66,19 @@ export default function HeroBanner({ whatsappNumber, onShopNow }: HeroBannerProp
         </div>
 
         {/* Icon collage */}
-        <div className="hidden md:grid grid-cols-2 gap-4 flex-shrink-0">
+        <div className="hidden md:grid grid-cols-3 gap-3 flex-shrink-0">
           {[
-            { icon: <FiSun className="w-8 h-8 text-orange-500" />, label: 'Solar Systems', bg: 'bg-orange-50 border-orange-200' },
-            { icon: <FiWifi className="w-8 h-8 text-sky-500" />, label: 'Starlink', bg: 'bg-sky-50 border-sky-200' },
-            { icon: <FiPackage className="w-8 h-8 text-purple-500" />, label: 'Furniture', bg: 'bg-purple-50 border-purple-200' },
-            { icon: <FiShield className="w-8 h-8 text-green-500" />, label: 'Warranty', bg: 'bg-green-50 border-green-200' },
-          ].map(({ icon, label, bg }) => (
-            <div key={label} className={`flex flex-col items-center gap-2 p-5 rounded-2xl border ${bg} w-28`}>
+            { icon: <FiSun className="w-7 h-7 text-orange-500" />, label: 'Solar', href: '/shop/solar', bg: 'bg-orange-50 border-orange-200' },
+            { icon: <TbFridge className="w-7 h-7 text-cyan-600" />, label: 'Appliances', href: '/shop/appliances', bg: 'bg-cyan-50 border-cyan-200' },
+            { icon: <FiSmartphone className="w-7 h-7 text-indigo-500" />, label: 'Phones', href: '/shop/phones', bg: 'bg-indigo-50 border-indigo-200' },
+            { icon: <FiWifi className="w-7 h-7 text-sky-500" />, label: 'Starlink', href: '/shop/starlink', bg: 'bg-sky-50 border-sky-200' },
+            { icon: <FiPackage className="w-7 h-7 text-purple-500" />, label: 'Furniture', href: '/shop/furniture', bg: 'bg-purple-50 border-purple-200' },
+            { icon: <FiMonitor className="w-7 h-7 text-green-600" />, label: 'Tech', href: '/shop/tech', bg: 'bg-green-50 border-green-200' },
+          ].map(({ icon, label, href, bg }) => (
+            <Link key={label} href={href} className={`flex flex-col items-center gap-2 p-4 rounded-2xl border ${bg} w-24 hover:shadow-md transition`}>
               {icon}
               <span className="text-xs font-semibold text-gray-700 text-center">{label}</span>
-            </div>
+            </Link>
           ))}
         </div>
       </div>

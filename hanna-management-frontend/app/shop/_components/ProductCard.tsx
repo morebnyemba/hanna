@@ -1,6 +1,7 @@
 'use client';
 
-import { FiShoppingCart, FiPackage, FiEye, FiSun, FiWifi } from 'react-icons/fi';
+import { FiShoppingCart, FiPackage, FiEye, FiSun, FiWifi, FiSmartphone } from 'react-icons/fi';
+import { TbFridge } from 'react-icons/tb';
 import WishlistButton from './WishlistButton';
 
 export interface Product {
@@ -17,7 +18,9 @@ export interface Product {
   featured?: boolean;
   brand?: string;
   sku?: string;
-  category: { id: number; name: string } | null;
+  category: { id: number; name: string; section?: string | null } | null;
+  /** Shop section from the category tree (solar, appliances, phones, ...), or null. */
+  section?: string | null;
   images?: Array<{ id: number; image: string; alt_text?: string }>;
 }
 
@@ -30,8 +33,12 @@ interface ProductCardProps {
   onWishlistToggle?: (id: number) => void;
 }
 
-function CategoryIcon({ category }: { category: string | null }) {
+function CategoryIcon({ category, section }: { category: string | null; section?: string | null }) {
   const name = (category || '').toLowerCase();
+  if (section === 'phones') return <FiSmartphone className="w-10 h-10 text-indigo-300" />;
+  if (section === 'appliances') return <TbFridge className="w-10 h-10 text-cyan-300" />;
+  if (section === 'solar') return <FiSun className="w-10 h-10 text-orange-300" />;
+  if (section === 'starlink') return <FiWifi className="w-10 h-10 text-sky-300" />;
   if (name.includes('solar') || name.includes('panel') || name.includes('battery'))
     return <FiSun className="w-10 h-10 text-orange-300" />;
   if (name.includes('starlink') || name.includes('wifi') || name.includes('internet'))
@@ -67,7 +74,7 @@ export default function ProductCard({ product, onAddToCart, onQuickView, cartLoa
             className="w-full h-full object-cover"
           />
         ) : (
-          <CategoryIcon category={product.category?.name || null} />
+          <CategoryIcon category={product.category?.name || null} section={product.section} />
         )}
 
         {/* Overlays */}

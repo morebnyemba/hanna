@@ -15,16 +15,21 @@ import AIAssistantFAB from './AIAssistantFAB';
 import ShopFooter from './ShopFooter';
 import ToastStack, { type ToastData } from './ToastStack';
 import type { Product } from './ProductCard';
+import { productMatchesSection } from '../_config/sectionMatch';
 
 const PRODUCTS_CACHE_KEY = 'hanna_shop_products_v1';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface CategoryConfig {
+  /** Backend shop section this top-level page shows (see _config/sectionMatch.ts). */
+  section?: string;
+  /** For sub-pages (e.g. furniture/kitchen): never show products assigned to another section. */
+  withinSection?: string;
   title: string;
   subtitle: string;
   description: string;
-  /** Lower-case terms — product matches if name/description/category includes ANY of them */
+  /** Fallback for products not yet in a section's category tree: matched at word starts in name/description/category. */
   searchTerms: string[];
   theme: {
     gradient: string;
@@ -154,6 +159,11 @@ export default function CategoryShopLayout({ config }: CategoryShopLayoutProps) 
   }, [searchQuery]);
 
   useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setSearchQuery(q);
+  }, []);
+
+  useEffect(() => {
     // Warm from shared session cache
     try {
       const cached = sessionStorage.getItem(PRODUCTS_CACHE_KEY);
@@ -277,11 +287,8 @@ export default function CategoryShopLayout({ config }: CategoryShopLayoutProps) 
     } finally { setCartLoading(false); }
   };
 
-  // Filter: first apply category terms, then user's secondary search
-  const categoryProducts = allProducts.filter((p) => {
-    const haystack = `${p.name} ${p.description || ''} ${p.category?.name || ''}`.toLowerCase();
-    return config.searchTerms.some((t) => haystack.includes(t.toLowerCase()));
-  });
+  // Filter: first restrict to this section, then apply the user's secondary search
+  const categoryProducts = allProducts.filter((p) => productMatchesSection(p, config));
 
   const filteredProducts = categoryProducts.filter((p) => {
     if (showAvailableOnly && p.stock_quantity === 0) return false;

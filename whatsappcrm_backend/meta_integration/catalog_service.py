@@ -408,7 +408,7 @@ class MetaCatalogService:
         
         logger.info(f"Deleting product from Meta Catalog: {product.name} (Catalog ID: {product.whatsapp_catalog_id})")
         
-        response = requests.delete(url, headers=self._get_headers())
+        response = requests.delete(url, headers=self._get_headers(), timeout=30)
         
         # Log the full response for debugging
         try:

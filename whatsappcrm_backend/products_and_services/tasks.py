@@ -88,3 +88,68 @@ def check_low_stock_products():
         logger.error(f"Error in low stock check task: {str(e)}")
         raise
 
+
+
+# ─── Meta catalog clean-up (kept off the request path) ────────────────────────
+#
+# Deleting/archiving products used to call the Graph API synchronously inside
+# the request, once per product. For bulk operations that means N blocking
+# HTTP calls in one request (gunicorn/daphne timeout territory), and if the DB
+# transaction later rolled back, Meta would already have lost the item. These
+# tasks are enqueued with transaction.on_commit so Meta only changes after the
+# DB change is durable.
+
+@shared_task(queue='celery', bind=True, max_retries=3, default_retry_delay=120)
+def delete_meta_catalog_entries(self, entries):
+    """
+    Delete items from the Meta catalog.
+
+    `entries` is a list of {"catalog_id": str, "name": str}. The products no
+    longer exist locally, so we pass a lightweight stand-in to the service.
+    Entries that fail are retried together; successes are not repeated.
+    """
+    from types import SimpleNamespace
+    from meta_integration.catalog_service import MetaCatalogService
+
+    try:
+        service = MetaCatalogService()
+    except Exception as exc:  # misconfiguration: nothing to retry against
+        logger.error("Meta catalog not configured; cannot delete %d item(s): %s", len(entries), exc)
+        return {'deleted': 0, 'failed': len(entries)}
+
+    failed = []
+    for entry in entries:
+        stub = SimpleNamespace(whatsapp_catalog_id=entry['catalog_id'], name=entry.get('name', ''))
+        try:
+            service.delete_product_from_catalog(stub)
+        except Exception as exc:
+            logger.warning("Meta catalog delete failed for %s (%s): %s",
+                           entry.get('name'), entry['catalog_id'], exc)
+            failed.append(entry)
+
+    if failed and self.request.retries < self.max_retries:
+        raise self.retry(args=[failed])
+    return {'deleted': len(entries) - len(failed), 'failed': len(failed)}
+
+
+@shared_task(queue='celery', bind=True, max_retries=3, default_retry_delay=120)
+def hide_products_in_meta_catalog(self, product_ids):
+    """Set visibility=hidden in Meta for archived products that were synced."""
+    from meta_integration.catalog_service import MetaCatalogService
+    from .models import Product
+
+    products = list(
+        Product.objects.filter(id__in=product_ids)
+        .exclude(whatsapp_catalog_id__isnull=True).exclude(whatsapp_catalog_id='')
+        .exclude(sku__isnull=True).exclude(sku='')
+    )
+    if not products:
+        return {'hidden': 0}
+    try:
+        MetaCatalogService().batch_update_products(
+            [{'product': p, 'data': {'visibility': 'hidden'}} for p in products]
+        )
+    except Exception as exc:
+        logger.warning("Meta catalog hide failed for %d product(s): %s", len(products), exc)
+        raise self.retry(exc=exc)
+    return {'hidden': len(products)}

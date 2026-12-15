@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   FiShoppingCart, FiZap, FiMenu, FiSearch, FiX,
-  FiSun, FiWifi, FiPackage, FiMonitor, FiChevronDown,
+  FiSun, FiWifi, FiPackage, FiMonitor, FiChevronDown, FiSmartphone,
 } from 'react-icons/fi';
+import { TbFridge } from 'react-icons/tb';
 
 interface NavFilter {
   search: string;
@@ -22,74 +23,100 @@ interface ShopHeaderProps {
   showMobileMenu: boolean;
   onMobileMenuToggle: () => void;
   showAssistant: boolean;
-  onNavFilter: (f: NavFilter) => void;
+  /** @deprecated Nav entries are links now; kept so existing callers still compile. */
+  onNavFilter?: (f: NavFilter) => void;
 }
 
 // ─── Nav config ───────────────────────────────────────────────────────────────
 
-const NAV_ITEMS = [
+// Every entry is a real link: the top level opens the section page, and a child
+// opens it with `?q=` pre-filling the in-section search (or its own sub-page).
+// They used to only set a search filter, which did nothing on section pages and
+// did a store-wide substring search on the home page.
+interface NavChild { label: string; href: string; q?: string }
+interface NavItem { label: string; icon: ReactNode; href: string; color: string; children: NavChild[] }
+
+const NAV_ITEMS: NavItem[] = [
   {
-    label: 'Solar Products',
+    label: 'Solar',
     icon: <FiSun className="w-4 h-4" />,
     href: '/shop/solar',
-    filter: { search: 'solar' },
     color: 'text-orange-600',
     children: [
-      { label: 'Solar Panels', href: '/shop/solar', filter: { search: 'solar panel' } },
-      { label: 'Solar Batteries', href: '/shop/solar', filter: { search: 'solar battery' } },
-      { label: 'Inverters', href: '/shop/solar', filter: { search: 'inverter' } },
-      { label: 'Solar Packages', href: '/shop/solar', filter: { search: 'solar package' } },
+      { label: 'Solar Panels', href: '/shop/solar', q: 'panel' },
+      { label: 'Batteries', href: '/shop/solar', q: 'battery' },
+      { label: 'Inverters', href: '/shop/solar', q: 'inverter' },
+      { label: 'Solar Packages', href: '/shop/solar', q: 'package' },
+      { label: 'Solar Calculator', href: '/shop/solar-calculator' },
+    ],
+  },
+  {
+    label: 'Appliances',
+    icon: <TbFridge className="w-4 h-4" />,
+    href: '/shop/appliances',
+    color: 'text-cyan-700',
+    children: [
+      { label: 'Fridges & Freezers', href: '/shop/appliances', q: 'fridge' },
+      { label: 'Stoves & Ovens', href: '/shop/appliances', q: 'stove' },
+      { label: 'Washing Machines', href: '/shop/appliances', q: 'washing' },
+      { label: 'Microwaves', href: '/shop/appliances', q: 'microwave' },
+      { label: 'Small Appliances', href: '/shop/appliances', q: 'kettle' },
+    ],
+  },
+  {
+    label: 'Phones',
+    icon: <FiSmartphone className="w-4 h-4" />,
+    href: '/shop/phones',
+    color: 'text-indigo-600',
+    children: [
+      { label: 'Smartphones', href: '/shop/phones', q: 'smartphone' },
+      { label: 'Tablets', href: '/shop/phones', q: 'tablet' },
+      { label: 'Chargers & Power Banks', href: '/shop/phones', q: 'charger' },
+      { label: 'Cases & Protectors', href: '/shop/phones', q: 'case' },
     ],
   },
   {
     label: 'Furniture',
     icon: <FiPackage className="w-4 h-4" />,
     href: '/shop/furniture',
-    filter: { search: 'furniture' },
     color: 'text-purple-600',
     children: [
-      { label: 'All Furniture', href: '/shop/furniture', filter: { search: 'furniture' } },
-      { label: 'Fitted Furniture', href: '/shop/furniture/fitted', filter: { search: 'fitted' } },
-      { label: 'Bedroom', href: '/shop/furniture/bedroom', filter: { search: 'bedroom' } },
-      { label: 'Kitchen', href: '/shop/furniture/kitchen', filter: { search: 'kitchen' } },
-      { label: 'Luxury', href: '/shop/furniture/luxury', filter: { search: 'luxury' } },
+      { label: 'Fitted Furniture', href: '/shop/furniture/fitted' },
+      { label: 'Bedroom', href: '/shop/furniture/bedroom' },
+      { label: 'Kitchen', href: '/shop/furniture/kitchen' },
+      { label: 'Luxury', href: '/shop/furniture/luxury' },
     ],
   },
   {
     label: 'Starlink',
     icon: <FiWifi className="w-4 h-4" />,
     href: '/shop/starlink',
-    filter: { search: 'starlink' },
     color: 'text-sky-600',
     children: [
-      { label: 'Starlink Kits', href: '/shop/starlink', filter: { search: 'starlink kit' } },
-      { label: 'Accessories', href: '/shop/starlink', filter: { search: 'starlink accessory' } },
-      { label: 'Installation', href: '/shop/starlink', filter: { search: 'starlink install' } },
+      { label: 'Starlink Kits', href: '/shop/starlink', q: 'kit' },
+      { label: 'Accessories', href: '/shop/starlink', q: 'accessor' },
+      { label: 'Installation', href: '/shop/starlink', q: 'install' },
     ],
   },
   {
     label: 'Tech',
     icon: <FiMonitor className="w-4 h-4" />,
     href: '/shop/tech',
-    filter: { search: 'tech' },
     color: 'text-green-600',
     children: [
-      { label: 'Electronics', href: '/shop/tech', filter: { search: 'electronics' } },
-      { label: 'Accessories', href: '/shop/tech', filter: { search: 'accessories' } },
-      { label: 'Smart Home', href: '/shop/tech', filter: { search: 'smart' } },
+      { label: 'Computers', href: '/shop/tech', q: 'laptop' },
+      { label: 'Electronics', href: '/shop/tech', q: 'electronics' },
+      { label: 'Smart Home', href: '/shop/tech', q: 'smart' },
     ],
   },
-] as const;
+];
+
+const childHref = (c: NavChild) => (c.q ? `${c.href}?q=${encodeURIComponent(c.q)}` : c.href);
 
 // ─── Dropdown component ────────────────────────────────────────────────────────
 
-function NavDropdown({
-  item,
-  onNavFilter,
-}: {
-  item: typeof NAV_ITEMS[number];
-  onNavFilter: (f: NavFilter) => void;
-}) {
+function NavDropdown({ item }: { item: NavItem }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -102,8 +129,8 @@ function NavDropdown({
   }, []);
 
   const handleTopClick = () => {
-    onNavFilter(item.filter as NavFilter);
     setOpen(false);
+    router.push(item.href);
   };
 
   return (
@@ -138,7 +165,7 @@ function NavDropdown({
           {item.children.map((child) => (
             <button
               key={child.label}
-              onClick={() => { onNavFilter(child.filter as NavFilter); setOpen(false); }}
+              onClick={() => { setOpen(false); router.push(childHref(child)); }}
               className="w-full flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-purple-50 hover:text-purple-700 transition text-left"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-purple-300 mr-2 flex-shrink-0" />
@@ -162,7 +189,6 @@ export default function ShopHeader({
   showMobileMenu,
   onMobileMenuToggle,
   showAssistant,
-  onNavFilter,
 }: ShopHeaderProps) {
   const [mobileExpandedItem, setMobileExpandedItem] = useState<string | null>(null);
 
@@ -185,7 +211,7 @@ export default function ShopHeader({
             <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400 w-4 h-4 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search solar, furniture, Starlink…"
+              placeholder="Search solar, appliances, phones…"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               className="w-full pl-9 pr-10 py-2 rounded-xl border border-sky-200 bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-400 focus:bg-white text-sm text-gray-800 placeholder-sky-300 transition"
@@ -240,7 +266,7 @@ export default function ShopHeader({
         {/* ── Nav row (desktop) ── */}
         <div className="hidden md:flex items-center gap-1 pb-2 border-t border-purple-50 pt-2">
           {NAV_ITEMS.map((item) => (
-            <NavDropdown key={item.label} item={item} onNavFilter={onNavFilter} />
+            <NavDropdown key={item.label} item={item} />
           ))}
           <div className="ml-auto flex items-center gap-2 text-xs text-gray-400">
             <span className="hidden lg:block">🇿🇼 Delivering Nationwide</span>
@@ -294,14 +320,15 @@ export default function ShopHeader({
 
                 {mobileExpandedItem === item.label && (
                   <div className="ml-4 mt-1 space-y-0.5 border-l-2 border-purple-100 pl-3">
-                    {item.children.map((child) => (
-                      <button
+                    {[{ label: `All ${item.label}`, href: item.href } as NavChild, ...item.children].map((child) => (
+                      <Link
                         key={child.label}
-                        onClick={() => { onNavFilter(child.filter as NavFilter); onMobileMenuToggle(); setMobileExpandedItem(null); }}
+                        href={childHref(child)}
+                        onClick={() => { onMobileMenuToggle(); setMobileExpandedItem(null); }}
                         className="w-full text-left block px-3 py-2 text-sm text-gray-600 hover:text-purple-700 hover:bg-purple-50 rounded-lg transition"
                       >
                         {child.label}
-                      </button>
+                      </Link>
                     ))}
                   </div>
                 )}
