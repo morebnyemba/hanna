@@ -648,6 +648,15 @@ FRONTEND_DOMAIN_FOR_CSP = os.getenv('FRONTEND_DOMAIN_FOR_CSP', 'dashboard.hanna.
 # SITE_URL if the public-facing domain differs from the CSP backend domain.
 SITE_URL = os.getenv('SITE_URL', f'https://{BACKEND_DOMAIN_FOR_CSP}')
 
+# Public storefront, linked from WhatsApp messages (e.g. the bot's shop menu
+# falls back to https://hanna.co.zw/shop/appliances when a section has nothing
+# in the WhatsApp catalogue yet).
+SHOP_PUBLIC_URL = os.getenv('SHOP_PUBLIC_URL', 'https://hanna.co.zw/shop')
+
+# Meta App ID, needed only to upload a WhatsApp profile photo (Resumable Upload
+# API). Optional: if unset, it is looked up from the access token via GET /app.
+META_APP_ID = os.getenv('META_APP_ID', '')
+
 # Base directives for production
 connect_src_list = [
     "'self'",

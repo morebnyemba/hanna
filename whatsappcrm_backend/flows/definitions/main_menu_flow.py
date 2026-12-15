@@ -40,7 +40,7 @@ MAIN_MENU_FLOW = {
                                 {
                                     "title": "Our Services",
                                     "rows": [
-                                        {"id": "purchase_product", "title": "🛒 Shop Products", "description": "Browse and buy solar products."},
+                                        {"id": "purchase_product", "title": "🛒 Shop Products", "description": "Solar, appliances, phones, Starlink & more."},
                                         {"id": "ai_shopping", "title": "🛍️ AI Shopping Assistant", "description": "Get AI-powered product recommendations."},
                                         {"id": "request_installation", "title": "🛠️ Request Installation", "description": "Schedule a Solar or Starlink installation."},
                                         {"id": "site_assessment", "title": "📋 Book Site Assessment", "description": "Book a site visit with our experts."},
@@ -63,7 +63,7 @@ MAIN_MENU_FLOW = {
                 "reply_config": {"expected_type": "interactive_id", "save_to_variable": "menu_choice"}
             },
             "transitions": [
-                {"to_step": "switch_to_purchase_flow", "priority": 0, "condition_config": {"type": "interactive_reply_id_equals", "value": "purchase_product"}},
+                {"to_step": "show_shop_submenu", "priority": 0, "condition_config": {"type": "interactive_reply_id_equals", "value": "purchase_product"}},
                 {"to_step": "start_ai_shopping_session", "priority": 1, "condition_config": {"type": "interactive_reply_id_equals", "value": "ai_shopping"}},
                 {"to_step": "show_installation_submenu", "priority": 2, "condition_config": {"type": "interactive_reply_id_equals", "value": "request_installation"}},
                 {"to_step": "switch_to_assessment_flow", "priority": 3, "condition_config": {"type": "interactive_reply_id_equals", "value": "site_assessment"}},
@@ -72,6 +72,130 @@ MAIN_MENU_FLOW = {
                 {"to_step": "switch_to_warranty_claim_flow", "priority": 6, "condition_config": {"type": "interactive_reply_id_equals", "value": "request_warranty"}},
                 {"to_step": "start_ai_troubleshooting_session", "priority": 7, "condition_config": {"type": "interactive_reply_id_equals", "value": "ai_troubleshooter"}},
                 {"to_step": "show_about_pfungwa", "priority": 8, "condition_config": {"type": "interactive_reply_id_equals", "value": "about_pfungwa"}}
+            ]
+        },
+        {
+            # Max 10 rows in a WhatsApp list message (all sections combined):
+            # this has 8. Add new shop sections here, not to the main menu,
+            # which is already at 9.
+            "name": "show_shop_submenu",
+            "type": "question",
+            "config": {
+                "message_config": {
+                    "message_type": "interactive",
+                    "interactive": {
+                        "type": "list",
+                        "header": {"type": "text", "text": "Shop Pfungwa"},
+                        "body": {"text": "What are you shopping for today? Pick a department, or open the full catalog."},
+                        "footer": {"text": "Type 'menu' at any time to go back"},
+                        "action": {
+                            "button": "Choose Department",
+                            "sections": [
+                                {
+                                    "title": "Departments",
+                                    "rows": [
+                                        {"id": "shop_all", "title": "🛒 Full Catalog", "description": "Browse every product in our catalog"},
+                                        {"id": "shop_solar", "title": "☀️ Solar", "description": "Panels, batteries, inverters, kits"},
+                                        {"id": "shop_appliances", "title": "🧊 Appliances", "description": "Fridges, stoves, washing machines"},
+                                        {"id": "shop_phones", "title": "📱 Phones", "description": "Smartphones, tablets, accessories"},
+                                        {"id": "shop_starlink", "title": "🛰️ Starlink", "description": "Kits and accessories"},
+                                        {"id": "shop_furniture", "title": "🪑 Furniture", "description": "Bedroom, kitchen, fitted, luxury"},
+                                        {"id": "shop_tech", "title": "💻 Tech", "description": "Computers and electronics"},
+                                    ]
+                                },
+                                {
+                                    "title": "Navigation",
+                                    "rows": [
+                                        {"id": "go_back_to_main_menu", "title": "🔙 Back to Main Menu", "description": "Return to main menu"}
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                },
+                "reply_config": {"expected_type": "interactive_id", "save_to_variable": "shop_choice"}
+            },
+            "transitions": [
+                {"to_step": "switch_to_purchase_flow", "priority": 0, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_all"}},
+                {"to_step": "send_solar_products", "priority": 1, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_solar"}},
+                {"to_step": "send_appliances_products", "priority": 2, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_appliances"}},
+                {"to_step": "send_phones_products", "priority": 3, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_phones"}},
+                {"to_step": "send_starlink_products", "priority": 4, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_starlink"}},
+                {"to_step": "send_furniture_products", "priority": 5, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_furniture"}},
+                {"to_step": "send_tech_products", "priority": 6, "condition_config": {"type": "interactive_reply_id_equals", "value": "shop_tech"}},
+                {"to_step": "show_main_menu", "priority": 7, "condition_config": {"type": "interactive_reply_id_equals", "value": "go_back_to_main_menu"}}
+            ]
+        },
+        {
+            "name": "send_solar_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "solar"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
+            ]
+        },
+        {
+            "name": "send_appliances_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "appliances"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
+            ]
+        },
+        {
+            "name": "send_phones_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "phones"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
+            ]
+        },
+        {
+            "name": "send_starlink_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "starlink"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
+            ]
+        },
+        {
+            "name": "send_furniture_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "furniture"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
+            ]
+        },
+        {
+            "name": "send_tech_products",
+            "type": "action",
+            "config": {
+                "actions_to_run": [
+                    {"action_type": "send_section_products", "params_template": {"section": "tech"}}
+                ]
+            },
+            "transitions": [
+                {"to_step": "end_after_catalog_sent", "condition_config": {"type": "always_true"}}
             ]
         },
         {
@@ -185,9 +309,9 @@ MAIN_MENU_FLOW = {
                 "message_type": "text",
                 "text": {
                     "body": "🛍️ Welcome to your AI Shopping Assistant!\n\n"
-                            "I'm Hanna, and I'm here to help you find the perfect solar products for your needs.\n\n"
+                            "I'm Hanna, and I'm here to help you find the right products — solar systems, home appliances, phones and more.\n\n"
                             "*How it works:*\n"
-                            "1. Tell me what you need (e.g., 'I need a solar system for 2 fridges, 4 TVs, and 2 lights')\n"
+                            "1. Tell me what you need (e.g., 'a solar system for 2 fridges and 4 lights', 'a 300L fridge' or 'a phone under $200')\n"
                             "2. I'll analyze your requirements and recommend products\n"
                             "3. You can either buy immediately or get a detailed PDF recommendation\n\n"
                             "*What can I help you with today?*\n\n"
@@ -318,7 +442,7 @@ MAIN_MENU_FLOW = {
             "type": "send_message",
             "config": {
                 "message_type": "text",
-                "text": {"body": "Pfungwa is a leading provider of renewable energy solutions, committed to powering a brighter, sustainable future for everyone. Type 'menu' to return to the main menu."}
+                "text": {"body": "Pfungwa is a leading provider of solar and renewable energy solutions, home appliances, phones, Starlink and custom furniture, with nationwide delivery, installation and warranty support. Type 'menu' to return to the main menu."}
             },
             "transitions": []
         }

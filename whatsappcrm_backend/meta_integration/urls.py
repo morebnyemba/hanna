@@ -27,5 +27,9 @@ urlpatterns = [
     # These will be accessible under a prefix like: /crm-api/meta/api/
     # e.g., /crm-api/meta/api/configs/
     # e.g., /crm-api/meta/api/webhook-logs/
+    # WhatsApp Business Profile management (admin panel). Before the router include
+    # so `business-profile` is never taken for a viewset route.
+    path('api/business-profile/', views.WhatsAppBusinessProfileView.as_view(), name='business_profile'),
+    path('api/business-profile/photo/', views.WhatsAppBusinessProfilePhotoView.as_view(), name='business_profile_photo'),
     path('api/', include(router.urls)),
 ]

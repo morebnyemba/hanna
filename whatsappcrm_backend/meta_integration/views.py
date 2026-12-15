@@ -926,3 +926,86 @@ class MetaWebhookAPIView(View):
                 f"Received Token: '{verify_token}'"
             )
             return HttpResponse("Error: Verification token mismatch or challenge missing.", status=403)
+
+
+# ─── WhatsApp Business Profile (admin panel) ─────────────────────────────────
+
+from rest_framework.views import APIView
+from rest_framework.parsers import MultiPartParser, FormParser
+from . import business_profile as wa_profile
+
+
+def _active_config_or_error():
+    try:
+        return MetaAppConfig.objects.get_active_config(), None
+    except MetaAppConfig.DoesNotExist:
+        return None, Response(
+            {'error': 'No active WhatsApp configuration. Set one up under Settings first.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+def _profile_error_response(exc):
+    body = {'error': exc.message}
+    if exc.field_errors:
+        body['field_errors'] = exc.field_errors
+    return Response(body, status=exc.status)
+
+
+class WhatsAppBusinessProfileView(APIView):
+    """
+    GET   /crm-api/meta/api/business-profile/   current profile + editing metadata
+    PATCH /crm-api/meta/api/business-profile/   {about?, address?, description?, email?, websites?, vertical?}
+
+    Staff only. Reads and writes go straight to Meta (no local copy to drift).
+    """
+    permission_classes = [permissions.IsAdminUser]
+
+    def _payload(self, config, profile):
+        return {
+            'profile': profile,
+            'phone_number_id': config.phone_number_id,
+            'config_name': config.name,
+            **{'verified_name': None, 'display_phone_number': None, **wa_profile.get_phone_identity(config)},
+            'verticals': [{'value': k, 'label': v} for k, v in wa_profile.VERTICALS.items()],
+            'limits': {**wa_profile.MAX_LEN, 'websites': wa_profile.MAX_WEBSITES},
+        }
+
+    def get(self, request):
+        config, error = _active_config_or_error()
+        if error:
+            return error
+        try:
+            return Response(self._payload(config, wa_profile.get_profile(config)))
+        except wa_profile.ProfileError as exc:
+            return _profile_error_response(exc)
+
+    def patch(self, request):
+        config, error = _active_config_or_error()
+        if error:
+            return error
+        try:
+            changed = wa_profile.update_profile(config, request.data)
+            logger.info("User %s updated WhatsApp business profile fields %s", request.user.pk, sorted(changed))
+            return Response(self._payload(config, wa_profile.get_profile(config)))
+        except wa_profile.ProfileError as exc:
+            return _profile_error_response(exc)
+
+
+class WhatsAppBusinessProfilePhotoView(APIView):
+    """
+    POST /crm-api/meta/api/business-profile/photo/   multipart field `photo` (JPEG/PNG, ≤5 MB, ≥192×192)
+    """
+    permission_classes = [permissions.IsAdminUser]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        config, error = _active_config_or_error()
+        if error:
+            return error
+        try:
+            wa_profile.upload_profile_photo(config, request.FILES.get('photo'))
+            logger.info("User %s updated the WhatsApp business profile photo", request.user.pk)
+            return Response({'profile': wa_profile.get_profile(config)})
+        except wa_profile.ProfileError as exc:
+            return _profile_error_response(exc)

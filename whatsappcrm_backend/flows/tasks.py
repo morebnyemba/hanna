@@ -436,18 +436,22 @@ def handle_ai_shopping_task(contact_id: int, message_id: int):
             from products_and_services.models import Product, Cart, CartItem
             
             # Get available products for context
-            products = Product.objects.filter(is_active=True).values('id', 'name', 'description', 'price', 'currency', 'category__name', 'product_type')
+            from products_and_services.sections import SHOP_SECTIONS, build_category_section_map
+            products = Product.objects.filter(is_active=True).values('id', 'name', 'description', 'price', 'currency', 'category_id', 'category__name', 'product_type')
             products_list = list(products)
+            section_map = build_category_section_map()
             
             # Create structured product catalog for AI
             product_catalog_text = "**Available Products:**\n"
             for p in products_list[:AI_SHOPPING_MAX_PRODUCTS]:  # Limit products to avoid token limits
                 price_str = f"{p['price']} {p['currency']}" if p['price'] else "Contact for price"
-                product_catalog_text += f"\n- ID: {p['id']}, Name: {p['name']}, Price: {price_str}, Category: {p.get('category__name', 'N/A')}, Type: {p['product_type']}"
+                section_key = section_map.get(p['category_id']) if p['category_id'] else None
+                department = SHOP_SECTIONS[section_key]['name'] if section_key else 'Other'
+                product_catalog_text += f"\n- ID: {p['id']}, Name: {p['name']}, Price: {price_str}, Department: {department}, Category: {p.get('category__name', 'N/A')}, Type: {p['product_type']}"
                 if p.get('description'):
                     product_catalog_text += f", Description: {p['description'][:100]}"
             
-            system_prompt = f"""You are Hanna, an AI-powered shopping assistant for Pfungwa Solar Solutions. Your mission is to help customers find the perfect solar and renewable energy products for their needs.
+            system_prompt = f"""You are Hanna, an AI-powered shopping assistant for Pfungwa. Pfungwa sells solar and backup power systems, home appliances (fridges, stoves, washing machines, etc.), phones and tablets with accessories, Starlink kits, computers and electronics, and furniture. Your mission is to help customers find the right products for their needs, in whichever department they are shopping.
 
 ---
 ### **Core Directives (Non-negotiable)**
@@ -477,8 +481,12 @@ def handle_ai_shopping_task(contact_id: int, message_id: int):
 Execute the following steps in sequence:
 
 **Step 1: Requirements Gathering**
-*   **Action**: Ask the user about their specific needs if not provided.
-*   **Response**: "Tell me about your power requirements. For example: How many fridges, TVs, lights, or other appliances do you need to power?"
+*   **Action**: Work out which department the customer is shopping in, then ask only the questions that matter for it, if not already provided.
+*   **Solar / backup power**: ask what they need to power (e.g. how many fridges, TVs, lights) and for how long.
+*   **Appliances**: ask the type, size or capacity (e.g. litres, burners, kg), budget and any brand preference.
+*   **Phones & tablets**: ask budget, main use (camera, battery, storage, business) and any brand preference.
+*   **Anything else**: ask what it is for and their budget.
+*   **Response** example if unclear: "What are you shopping for today — solar power, an appliance, a phone, or something else?"
 
 **Step 2: Analysis & Recommendation**
 *   **Action**: Analyze requirements and search our product catalog for matching items.
@@ -486,7 +494,7 @@ Execute the following steps in sequence:
     - Product names and specifications
     - Prices and the quantity needed per item (do NOT show stock availability)
     - Why each product is recommended
-    - Total system cost
+    - Total cost
     - Include product IDs in format: PRODUCT_IDS: [id1, id2, id3]
 
 **Step 3: Purchase Intent**
@@ -568,7 +576,7 @@ Would you like to:
             
             gemini_history = []
             gemini_history.append({'role': 'user', 'parts': [{'text': system_prompt}]})
-            gemini_history.append({'role': 'model', 'parts': [{'text': "Understood. I'm Hanna, your AI shopping assistant. How can I help you find the perfect solar solution today?"}]})
+            gemini_history.append({'role': 'model', 'parts': [{'text': "Understood. I'm Hanna, your AI shopping assistant. What are you shopping for today?"}]})
 
             for msg in reversed(history_messages):
                 role = 'user' if msg.direction == 'in' else 'model'
