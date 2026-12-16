@@ -14,6 +14,7 @@ from django.utils.text import slugify
 from .models import Product, ProductCategory, SerializedItem, Cart, CartItem, ItemLocationHistory, SolarPackage, ProductReview, StockNotification, Coupon, ProductImage
 from .serializers import (
     ProductSerializer,
+    PublicProductSerializer,
     ProductCategorySerializer,
     SerializedItemSerializer,
     BarcodeScanSerializer,
@@ -140,6 +141,13 @@ def _side_effects_for(snapshot, deleted_ids):
 
 class ProductViewSet(viewsets.ModelViewSet):
     serializer_class = ProductSerializer
+
+    def get_serializer_class(self):
+        # Anonymous visitors get an explicit public field set; staff and
+        # signed-in portals keep the full representation.
+        if self.action in ('list', 'retrieve') and not self.request.user.is_authenticated:
+            return PublicProductSerializer
+        return ProductSerializer
     
     def get_queryset(self):
         """
@@ -317,6 +325,9 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         updates['updated_at'] = timezone.now()
         updated = Product.objects.filter(id__in=ids).update(**updates)
+        # queryset.update() skips post_save, so tell the storefront explicitly.
+        from .shop.revalidate import catalog_changed
+        catalog_changed()
         logger.info("User %s bulk product update %s on %s", request.user.pk, changes, ids)
         return Response({'updated': updated, 'not_found': max(len(ids) - updated, 0)})
 
@@ -1374,6 +1385,11 @@ class CartViewSet(viewsets.ViewSet):
             defaults={'quantity': quantity}
         )
 
+        if cart.first_item_at is None:
+            from django.utils import timezone as _tz
+            cart.first_item_at = _tz.now()
+            cart.save(update_fields=['first_item_at', 'updated_at'])
+
         if not created:
             # Update quantity if item already exists
             new_quantity = cart_item.quantity + quantity
@@ -1582,216 +1598,41 @@ class CartViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'], url_path='checkout')
     def checkout_cart(self, request):
         """
-        Create an Order from the current session/user cart and clear the cart.
+        Legacy checkout (client portal): create an Order from the current cart.
 
         POST /crm-api/products/cart/checkout/
-        Body:
-        {
-          "full_name": "John Doe",
-          "email": "john@example.com",
-          "phone": "+263771234567",
-          "address": "123 Main St",
-          "city": "Harare",
-          "notes": "Leave at gate"
-        }
+        Body: {full_name, email?, phone, address, city?, notes?}
 
-        Returns: { order_number, amount, currency }
+        Delegates to the storefront's place_order() so stock holds, idempotency
+        and pricing are identical; delivery is recorded without a zone (fee to
+        be confirmed). Returns {success, order_number, order_token, amount, currency}.
         """
-        from django.db import transaction
-        from django.db.models import F
-        from decimal import Decimal
-        from customer_data.models import Order, OrderItem, CustomerProfile
-        from conversations.models import Contact
-        from .models import Product
-        from .services import recalculate_cart_discount, check_coupon_customer_limit
-        import uuid
+        from .shop.checkout import CheckoutError, place_order
+        from .shop.tokens import make_order_token
 
+        data = {
+            'full_name': request.data.get('full_name', ''),
+            'phone': request.data.get('phone', ''),
+            'email': request.data.get('email', ''),
+            'delivery_method': 'delivery',
+            'address': request.data.get('address', ''),
+            'city': request.data.get('city', ''),
+            'notes': request.data.get('notes', ''),
+        }
         cart = self._get_or_create_cart(request)
-        cart_items = list(cart.items.select_related('product'))
-        if not cart_items:
-            return Response({'error': 'Cart is empty'}, status=status.HTTP_400_BAD_REQUEST)
-
-        full_name = request.data.get('full_name', '').strip()
-        email = request.data.get('email', '').strip()
-        phone = request.data.get('phone', '').strip()
-        address = request.data.get('address', '').strip()
-        city = request.data.get('city', '').strip()
-        notes = request.data.get('notes', '').strip()
-
-        # Basic validation
-        if not full_name or not email or not phone or not address:
-            return Response({'error': 'full_name, email, phone, and address are required'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Normalize phone (remove spaces, ensure it's valid)
-        phone_norm = phone.replace(' ', '').strip() if phone else ''
-        if not phone_norm:
-            return Response({'error': 'Phone number is required and cannot be empty'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Derive currency from first item or default
-        currency = cart_items[0].product.currency if cart_items and cart_items[0].product.currency else 'USD'
-
-        # Calculate total
-        subtotal = Decimal('0.00')
-        for ci in cart_items:
-            unit_price = Decimal(str(ci.product.price)) if ci.product.price else Decimal('0.00')
-            subtotal += unit_price * ci.quantity
-
-        # Build order notes with delivery details (coupon line, if any, is
-        # appended once the discount is finalized inside the atomic block below).
-        delivery_summary = f"Delivery to: {full_name}, {phone_norm}, {address}{', ' + city if city else ''}."
-        if notes:
-            delivery_summary += f" Notes: {notes}"
-
-        # Create a customer contact/profile (or get existing)
         try:
-            contact, _ = Contact.objects.get_or_create(
-                whatsapp_id=phone_norm,
-                defaults={'name': full_name}
+            order, _ = place_order(
+                cart, data,
+                idempotency_key=request.headers.get('Idempotency-Key'),
+                allow_unzoned=True,
             )
-            customer_profile, _ = CustomerProfile.objects.get_or_create(contact=contact)
-        except Exception as e:
-            return Response({'error': f'Failed to create/update contact: {str(e)[:180]}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        # Update email and address on profile when provided
-        updated_fields = []
-        if email and not customer_profile.email:
-            customer_profile.email = email
-            updated_fields.append('email')
-        if address and not customer_profile.address_line_1:
-            customer_profile.address_line_1 = address
-            updated_fields.append('address_line_1')
-        if city and not customer_profile.city:
-            customer_profile.city = city
-            updated_fields.append('city')
-        if full_name and not customer_profile.get_full_name():
-            # Try split name
-            parts = full_name.split(' ', 1)
-            if parts and not customer_profile.first_name:
-                customer_profile.first_name = parts[0]
-                updated_fields.append('first_name')
-            if len(parts) > 1 and not customer_profile.last_name:
-                customer_profile.last_name = parts[1]
-                updated_fields.append('last_name')
-        if updated_fields:
-            customer_profile.save(update_fields=updated_fields)
-
-        # Generate unique order number
-        order_num = None
-        for _ in range(100):
-            candidate = f"WA-{uuid.uuid4().hex[:6].upper()}"
-            if not Order.objects.filter(order_number=candidate).exists():
-                order_num = candidate
-                break
-        if not order_num:
-            order_num = f"WA-{uuid.uuid4().hex[:8].upper()}"
-
-        try:
-            with transaction.atomic():
-                # Re-validate stock at checkout time (not just at add-to-cart time)
-                # and lock the Product rows so two concurrent checkouts of the same
-                # last unit can't both succeed - add-to-cart only checks stock
-                # opportunistically, leaving a TOCTOU gap until now.
-                product_ids = [ci.product_id for ci in cart_items]
-                locked_products = {
-                    p.id: p for p in Product.objects.select_for_update().filter(id__in=product_ids)
-                }
-                insufficient = []
-                for ci in cart_items:
-                    product = locked_products.get(ci.product_id)
-                    if not product or product.stock_quantity < ci.quantity:
-                        available = product.stock_quantity if product else 0
-                        insufficient.append(f"{ci.product.name} (requested {ci.quantity}, available {available})")
-                if insufficient:
-                    return Response(
-                        {'error': f"Insufficient stock: {'; '.join(insufficient)}"},
-                        status=status.HTTP_409_CONFLICT
-                    )
-
-                # Lock the coupon row (if any) so a concurrent checkout can't push
-                # uses past max_uses between our validity check and the increment
-                # below, and re-validate against live state - the cart's stored
-                # coupon/discount_amount may be stale if the coupon changed (or
-                # the cart contents changed) since it was applied.
-                coupon_at_checkout = None
-                if cart.coupon_id:
-                    coupon_at_checkout = Coupon.objects.select_for_update().get(pk=cart.coupon_id)
-
-                    valid, message = coupon_at_checkout.is_valid()
-                    if not valid:
-                        return Response(
-                            {'error': f'Coupon no longer valid: {message} Please remove it and try again.'},
-                            status=status.HTTP_400_BAD_REQUEST
-                        )
-
-                    allowed, limit_message = check_coupon_customer_limit(coupon_at_checkout, customer_profile)
-                    if not allowed:
-                        return Response({'error': limit_message}, status=status.HTTP_400_BAD_REQUEST)
-
-                    if coupon_at_checkout.max_uses is not None and coupon_at_checkout.uses >= coupon_at_checkout.max_uses:
-                        return Response(
-                            {'error': 'This coupon has just reached its usage limit. Please remove it and try again.'},
-                            status=status.HTTP_400_BAD_REQUEST
-                        )
-
-                discount_amount = recalculate_cart_discount(coupon_at_checkout, cart_items, subtotal)
-                total_amount = max(Decimal('0.00'), subtotal - discount_amount)
-                if coupon_at_checkout and discount_amount > 0:
-                    delivery_summary += f" Coupon applied: {coupon_at_checkout.code} (-{discount_amount} {currency})."
-
-                # Create order with defensive null-safe assigned_agent
-                order_data = {
-                    'customer': customer_profile,
-                    'name': f"Online Order for {full_name}",
-                    'order_number': order_num,
-                    'stage': Order.Stage.CLOSED_WON,
-                    'payment_status': Order.PaymentStatus.PENDING,
-                    'source': Order.Source.API,
-                    'amount': total_amount,
-                    'currency': currency,
-                    'notes': delivery_summary,
-                }
-                # Only add assigned_agent if the profile has one
-                if hasattr(customer_profile, 'assigned_agent') and customer_profile.assigned_agent:
-                    order_data['assigned_agent'] = customer_profile.assigned_agent
-
-                order = Order.objects.create(**order_data)
-
-                order_items_to_create = []
-                for ci in cart_items:
-                    unit_price = Decimal(str(ci.product.price)) if ci.product.price else Decimal('0.00')
-                    order_items_to_create.append(OrderItem(
-                        order=order,
-                        product=ci.product,
-                        quantity=ci.quantity,
-                        unit_price=unit_price,
-                        total_amount=unit_price * ci.quantity
-                    ))
-                if order_items_to_create:
-                    OrderItem.objects.bulk_create(order_items_to_create)
-
-                # Decrement stock now that the order is committed.
-                for ci in cart_items:
-                    Product.objects.filter(pk=ci.product_id).update(stock_quantity=F('stock_quantity') - ci.quantity)
-
-                # Record coupon redemption (row is already locked and re-validated
-                # above, so this increment can't race past max_uses) and clear it
-                # from the cart along with the items.
-                if coupon_at_checkout:
-                    Coupon.objects.filter(pk=coupon_at_checkout.pk).update(uses=F('uses') + 1)
-
-                cart.items.all().delete()
-                cart.coupon = None
-                cart.discount_amount = 0
-                cart.save(update_fields=['coupon', 'discount_amount'])
-
-        except Exception as e:
-            import traceback
-            tb = traceback.format_exc()
-            print(f"[checkout_cart] Exception: {str(e)}\n{tb}")
-            return Response({'error': f'Failed to create order: {str(e)[:180]}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except CheckoutError as exc:
+            return Response({'error': exc.message, 'field_errors': exc.field_errors}, status=exc.status)
 
         return Response({
             'success': True,
             'order_number': order.order_number,
+            'order_token': make_order_token(order.order_number),
             'amount': str(order.amount),
             'currency': order.currency
         }, status=status.HTTP_200_OK)

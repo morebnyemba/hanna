@@ -347,6 +347,55 @@ class Order(models.Model):
     )
     
     notes = models.TextField(_("Notes"), blank=True, null=True)
+
+    # --- Online shop checkout ---
+    class SalesChannel(models.TextChoices):
+        WEB_SHOP = 'web_shop', _('Web Shop')
+
+    class DeliveryMethod(models.TextChoices):
+        DELIVERY = 'delivery', _('Delivery')
+        COLLECTION = 'collection', _('Collection')
+
+    sales_channel = models.CharField(
+        _("Sales Channel"), max_length=20, choices=SalesChannel.choices, blank=True, default='', db_index=True,
+        help_text=_("Set for orders placed through the online shop checkout.")
+    )
+    contact_name = models.CharField(_("Contact Name"), max_length=255, blank=True, default='')
+    contact_phone = models.CharField(_("Contact Phone"), max_length=30, blank=True, default='')
+    contact_email = models.EmailField(_("Contact Email"), blank=True, default='')
+    delivery_method = models.CharField(
+        _("Delivery Method"), max_length=20, choices=DeliveryMethod.choices, blank=True, default=''
+    )
+    delivery_zone = models.ForeignKey(
+        'products_and_services.DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='orders'
+    )
+    pickup_location = models.ForeignKey(
+        'products_and_services.PickupLocation', on_delete=models.SET_NULL, null=True, blank=True, related_name='orders'
+    )
+    delivery_address = models.TextField(_("Delivery Address"), blank=True, default='')
+    delivery_city = models.CharField(_("Delivery City / Area"), max_length=120, blank=True, default='')
+    delivery_notes = models.TextField(_("Delivery Notes"), blank=True, default='')
+    preferred_delivery_time = models.CharField(_("Preferred Delivery Time"), max_length=60, blank=True, default='')
+    subtotal_amount = models.DecimalField(_("Subtotal"), max_digits=12, decimal_places=2, null=True, blank=True)
+    discount_amount = models.DecimalField(_("Discount"), max_digits=12, decimal_places=2, default=0)
+    delivery_fee = models.DecimalField(_("Delivery Fee"), max_digits=10, decimal_places=2, default=0)
+    checkout_idempotency_key = models.CharField(
+        _("Checkout Idempotency Key"), max_length=64, unique=True, null=True, blank=True,
+        help_text=_("Client-generated key; a repeated checkout submit returns this order instead of creating another.")
+    )
+    reservation_expires_at = models.DateTimeField(
+        _("Stock Reserved Until"), null=True, blank=True, db_index=True,
+        help_text=_("Unpaid shop orders hold their stock until this time, then are cancelled and the stock returned.")
+    )
+    stock_released_at = models.DateTimeField(
+        _("Stock Released At"), null=True, blank=True,
+        help_text=_("When an unpaid order's reserved stock was returned to inventory.")
+    )
+    attention_reason = models.CharField(
+        _("Needs Attention"), max_length=255, blank=True, default='',
+        help_text=_("Set when staff must act, e.g. paid after its stock was released and not enough stock remains.")
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -410,6 +459,14 @@ class OrderItem(models.Model):
         help_text=_("The total amount for this line item (quantity * unit_price + tax).")
     )
     # --- END FIELD ---
+    variant = models.ForeignKey(
+        'products_and_services.ProductVariant',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='order_items',
+        help_text=_("The product variant ordered, if any.")
+    )
     units_assigned = models.PositiveIntegerField(
         _("Units Assigned"),
         default=0,

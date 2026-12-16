@@ -154,3 +154,39 @@ def ensure_section_categories(dry_run: bool = False):
             'detail': f"filled {', '.join(changed)}" if changed else '',
         })
     return report
+
+
+# Keyword fallback per section, for products whose category tree doesn't put
+# them in any section yet (legacy / uncategorised stock). Matched at the start
+# of a word in name, description or category name, so "phone" finds "phones"
+# but not "headphones". Mirrors the storefront's previous client-side rules.
+SECTION_KEYWORDS: Dict[str, list] = {
+    'solar': ['solar', 'panel', 'battery', 'inverter', 'photovoltaic', 'pv', 'off-grid', 'hybrid'],
+    'appliances': [
+        'appliance', 'fridge', 'refrigerator', 'freezer', 'stove', 'cooker', 'oven', 'microwave',
+        'washing machine', 'washer', 'tumble dryer', 'dishwasher', 'kettle', 'blender', 'toaster',
+        'air fryer', 'iron', 'vacuum', 'air conditioner', 'aircon', 'heater', 'water dispenser',
+        'ceiling fan', 'standing fan', 'pedestal fan', 'hot plate',
+    ],
+    'phones': [
+        'phone', 'smartphone', 'iphone', 'galaxy', 'tecno', 'itel', 'infinix', 'redmi', 'xiaomi',
+        'huawei', 'nokia', 'oppo', 'vivo', 'tablet', 'ipad', 'phone case', 'screen protector',
+        'earphone', 'earbuds', 'power bank', 'phone charger',
+    ],
+    'starlink': ['starlink', 'satellite', 'internet', 'wifi', 'router', 'dish', 'broadband'],
+    'tech': [
+        'tech', 'electronics', 'gadget', 'smart home', 'smartwatch', 'computer', 'laptop', 'desktop',
+        'monitor', 'printer', 'router', 'speaker', 'headphone', 'camera',
+    ],
+    'furniture': ['furniture', 'sofa', 'couch', 'table', 'chair', 'wardrobe', 'cabinet', 'shelf', 'bed', 'desk'],
+}
+
+# Curated keyword collections inside a section (e.g. /shop/furniture/bedroom).
+SECTION_COLLECTIONS: Dict[str, Dict[str, Dict[str, object]]] = {
+    'furniture': {
+        'fitted': {'name': 'Fitted Furniture', 'keywords': ['fitted', 'built-in', 'wardrobe', 'closet', 'cabinet', 'storage', 'bespoke']},
+        'bedroom': {'name': 'Bedroom Furniture', 'keywords': ['bedroom', 'bed', 'mattress', 'dresser', 'bedside', 'nightstand', 'headboard']},
+        'kitchen': {'name': 'Kitchen Furniture', 'keywords': ['kitchen', 'cabinet', 'countertop', 'island', 'pantry', 'cupboard']},
+        'luxury': {'name': 'Luxury Furniture', 'keywords': ['luxury', 'premium', 'executive', 'designer', 'bespoke', 'handcrafted', 'leather']},
+    },
+}

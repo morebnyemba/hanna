@@ -655,6 +655,10 @@ class Cart(models.Model):
         _("Discount Amount"), max_digits=12, decimal_places=2, default=0,
         help_text=_("Calculated discount applied to this cart.")
     )
+    first_item_at = models.DateTimeField(
+        _("First Item Added"), null=True, blank=True, db_index=True,
+        help_text=_("When the first item was added; the start of the shop funnel.")
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -696,6 +700,14 @@ class CartItem(models.Model):
         related_name='cart_items',
         help_text=_("The product in this cart item")
     )
+    variant = models.ForeignKey(
+        'ProductVariant',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='cart_items',
+        help_text=_("The chosen variant (storage size, colour, ...), if the product has variants.")
+    )
     quantity = models.PositiveIntegerField(
         _("Quantity"),
         default=1,
@@ -708,11 +720,23 @@ class CartItem(models.Model):
         return f"{self.quantity}x {self.product.name} in {self.cart}"
 
     @property
+    def unit_price(self):
+        """Live unit price: the variant's override when set, else the product price."""
+        if self.variant_id and self.variant.price_override is not None:
+            return self.variant.price_override
+        return self.product.price or 0
+
+    @property
+    def available_stock(self):
+        """Stock that limits this line: the variant's when a variant is chosen."""
+        if self.variant_id:
+            return self.variant.stock_quantity
+        return self.product.stock_quantity
+
+    @property
     def subtotal(self):
         """Calculate subtotal for this cart item"""
-        if self.product.price:
-            return self.product.price * self.quantity
-        return 0
+        return (self.unit_price or 0) * self.quantity
 
     class Meta:
         verbose_name = _("Cart Item")
@@ -878,3 +902,55 @@ class CompatibilityRule(models.Model):
             models.Index(fields=['is_active']),
         ]
         unique_together = ['product_a', 'product_b', 'rule_type']
+
+
+class DeliveryZone(models.Model):
+    """
+    An area the shop delivers to, with its fee. Managed by staff in the admin
+    panel; checkout offers the active zones and adds the fee to the order total.
+    """
+    name = models.CharField(_("Zone Name"), max_length=120, unique=True, help_text=_("e.g. 'Harare CBD', 'Harare suburbs', 'Bulawayo'"))
+    description = models.CharField(_("Description"), max_length=255, blank=True, help_text=_("Areas covered, shown under the zone name at checkout."))
+    fee = models.DecimalField(_("Delivery Fee"), max_digits=10, decimal_places=2, default=0)
+    free_over = models.DecimalField(
+        _("Free Delivery Over"), max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text=_("Order subtotal (after discounts) at or above which delivery is free. Blank: never free.")
+    )
+    estimated_days = models.CharField(_("Estimated Delivery Time"), max_length=60, blank=True, help_text=_("e.g. '1-2 business days'"))
+    is_active = models.BooleanField(_("Active"), default=True)
+    sort_order = models.PositiveIntegerField(_("Sort Order"), default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def fee_for(self, subtotal):
+        if self.free_over is not None and subtotal >= self.free_over:
+            return 0
+        return self.fee
+
+    def __str__(self):
+        return f"{self.name} ({self.fee})"
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+        verbose_name = _("Delivery Zone")
+        verbose_name_plural = _("Delivery Zones")
+
+
+class PickupLocation(models.Model):
+    """A place customers can collect orders from, free of charge."""
+    name = models.CharField(_("Name"), max_length=120, unique=True)
+    address = models.CharField(_("Address"), max_length=255)
+    opening_hours = models.CharField(_("Opening Hours"), max_length=120, blank=True, help_text=_("e.g. 'Mon-Fri 8:00-17:00, Sat 8:00-13:00'"))
+    phone = models.CharField(_("Phone"), max_length=30, blank=True)
+    is_active = models.BooleanField(_("Active"), default=True)
+    sort_order = models.PositiveIntegerField(_("Sort Order"), default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+        verbose_name = _("Pickup Location")
+        verbose_name_plural = _("Pickup Locations")

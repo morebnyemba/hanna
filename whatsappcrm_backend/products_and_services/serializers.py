@@ -112,6 +112,17 @@ class ProductSerializer(serializers.ModelSerializer):
         return len(self._approved_reviews(obj))
 
 
+class PublicProductSerializer(ProductSerializer):
+    """ProductSerializer minus internal fields, for anonymous API reads."""
+    class Meta(ProductSerializer.Meta):
+        fields = None
+        exclude = [
+            'meta_sync_attempts', 'meta_sync_last_error', 'meta_sync_last_attempt',
+            'meta_sync_last_success', 'zoho_item_id', 'supplier_sku', 'provisional',
+            'dedicated_flow_name', 'whatsapp_catalog_id', 'manufacturer', 'barcode',
+        ]
+
+
 class CouponSerializer(serializers.ModelSerializer):
     is_valid = serializers.SerializerMethodField()
     validity_message = serializers.SerializerMethodField()

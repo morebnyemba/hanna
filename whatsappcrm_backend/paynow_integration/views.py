@@ -110,116 +110,46 @@ def initiate_whatsapp_payment(request):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        # Get or use default email (required by Paynow for mobile transactions)
-        email = (data.get('email') or '').strip()
-        if not email:
-            # Use customer email if available, otherwise use company default
-            if customer and customer.email:
-                email = customer.email
-            else:
-                email = 'mnyemba@hanna.co.zw'  # Default company email for transactions
-        
-        # Map payment method to Paynow method type
-        paynow_method_map = {
-            'ecocash': 'ecocash',
-            'omari': 'omari',
-            'innbucks': 'innbucks',
-            'telecash': 'telecash'
-        }
-        paynow_method = paynow_method_map.get(payment_method.lower(), 'ecocash')
-        
-        # Create payment reference
-        payment_reference = f"PAY-{order_number}-{uuid.uuid4().hex[:8].upper()}"
-        logger.info(f"Using email for payment {payment_reference}: {email}")
-        
-        # Initialize Paynow service using the constant
-        paynow_service = PaynowService(ipn_callback_url=PAYNOW_IPN_URL_PATH)
-        
-        # Create Payment record first
-        payment = Payment.objects.create(
-            customer=customer,
-            order=order,
-            amount=amount,
-            currency=currency,
-            status=PaymentStatus.PENDING,
-            payment_method=paynow_method,
-            provider_transaction_id=payment_reference
-        )
-        
-        # Initiate Paynow payment
-        result = paynow_service.initiate_express_checkout_payment(
-            amount=amount,
-            reference=payment_reference,
-            phone_number=phone_number,
-            email=email,
-            paynow_method_type=paynow_method,
-            description=f"Payment for Order {order_number}"
-        )
-        
-        if result.get('success'):
-            # Update payment with Paynow details
-            payment.poll_url = result.get('poll_url')
-            payment.provider_response = result
-            payment.save(update_fields=['poll_url', 'provider_response'])
-
-            # Schedule a fallback status poll in case Paynow's IPN callback never
-            # arrives (webhooks are inherently unreliable). Delayed so the IPN
-            # gets first chance to confirm the payment without redundant polling.
-            if payment.poll_url:
-                from .tasks import poll_paynow_transaction_status
-                transaction.on_commit(
-                    lambda: poll_paynow_transaction_status.apply_async(args=[str(payment.id)], countdown=90)
+        # Web-shop orders can only be paid by whoever placed them: the order
+        # number is short and guessable, so it must come with the signed access
+        # token checkout returned. (Staff may initiate for any order.)
+        if order.sales_channel == Order.SalesChannel.WEB_SHOP and not request.user.is_staff:
+            from products_and_services.shop.tokens import token_matches
+            if not token_matches(data.get('order_token') or '', order.order_number):
+                return Response(
+                    {'success': False, 'message': 'This order link is invalid or has expired.'},
+                    status=status.HTTP_403_FORBIDDEN
                 )
 
-            # Update order payment status if order exists
-            if order:
-                order.payment_status = Order.PaymentStatus.PENDING
-                order.save(update_fields=['payment_status'])
-            
-            logger.info(f"Payment initiated successfully: {payment_reference} via {paynow_method}")
-            
-            response_data = {
-                'success': True,
-                'message': result.get('message', 'Payment initiated successfully'),
-                'payment_id': str(payment.id),
-                'payment_reference': payment_reference,
-                'payment_method': paynow_method,
-                'poll_url': result.get('poll_url'),
-                'paynow_reference': result.get('paynow_reference'),
-                'instructions': result.get('instructions', f'Please check your {paynow_method} to complete the payment.')
-            }
-            
-            # Add method-specific fields
-            if paynow_method == 'omari' and result.get('requires_otp'):
-                response_data['requires_otp'] = True
-                response_data['otp_message'] = 'Please check your Omari phone for an OTP and enter it below.'
-                if result.get('authorization_code'):
-                    response_data['authorization_code'] = result.get('authorization_code')
-                    response_data['authorization_expires'] = result.get('authorization_expires')
-            elif paynow_method == 'innbucks':
-                if result.get('authorization_code'):
-                    response_data['authorization_code'] = result.get('authorization_code')
-                    response_data['authorization_expires'] = result.get('authorization_expires')
-                if result.get('deeplink'):
-                    response_data['deeplink'] = result.get('deeplink')
-            
+        if order.payment_status == Order.PaymentStatus.PAID:
+            return Response({'success': False, 'message': 'This order is already paid.'}, status=status.HTTP_409_CONFLICT)
+
+        from products_and_services.shop.reservations import extend_hold, try_rereserve
+        from .express import start_express_payment
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().select_related('customer').get(pk=order.pk)
+            if locked.stock_released_at and not try_rereserve(locked):
+                return Response(
+                    {'success': False, 'message': 'This order expired and some items are no longer in stock. Please place a new order.'},
+                    status=status.HTTP_409_CONFLICT
+                )
+            extend_hold(locked)
+            payment, response_data, ok = start_express_payment(
+                locked,
+                phone_number=phone_number,
+                method=payment_method,
+                email=data.get('email') or '',
+            )
+        if ok:
+            logger.info(f"Payment initiated successfully: {response_data.get('payment_reference')} via {response_data.get('payment_method')}")
             return Response(response_data)
-        else:
-            # Payment initiation failed
-            payment.status = PaymentStatus.FAILED
-            payment.provider_response = result
-            payment.save(update_fields=['status', 'provider_response'])
-            
-            return Response({
-                'success': False,
-                'message': result.get('message', 'Payment initiation failed')
-            }, status=status.HTTP_400_BAD_REQUEST)
-    
+        return Response(response_data, status=status.HTTP_400_BAD_REQUEST)
+
     except Exception as e:
         logger.error(f"Error initiating WhatsApp payment: {e}", exc_info=True)
         return Response({
             'success': False,
-            'message': f'Server error: {str(e)[:200]}'
+            'message': 'Could not start the payment. Please try again.'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -387,10 +317,10 @@ def paynow_ipn_handler(request):
 
             logger.info(f"Payment {reference} updated to status: {new_status}")
 
-            # Update order if payment was successful
+            # Update order if payment was successful (also settles any stock hold)
             if new_status == PaymentStatus.SUCCESSFUL and payment.order:
-                payment.order.payment_status = Order.PaymentStatus.PAID
-                payment.order.save(update_fields=['payment_status'])
+                from products_and_services.shop.reservations import mark_order_paid
+                payment.order = mark_order_paid(payment.order)
                 logger.info(f"Order {payment.order.order_number} marked as PAID")
 
         # Notifications are sent outside the DB transaction (network I/O), and only

@@ -557,3 +557,23 @@ def auto_create_ssr_for_solar_orders(sender, instance, created, **kwargs):
         # Clear the processing flag
         if hasattr(instance, '_processing_ssr_creation'):
             delattr(instance, '_processing_ssr_creation')
+
+
+# --- Storefront cache invalidation -------------------------------------------
+# Any catalogue write bumps the shop cache version and (debounced) asks the
+# Next.js storefront to revalidate, so edits show up within seconds.
+def _shop_catalog_changed(sender, **kwargs):
+    if kwargs.get('raw'):
+        return
+    from .shop.revalidate import catalog_changed
+    catalog_changed()
+
+
+def _connect_shop_invalidation():
+    from .models import ProductCategory, ProductReview, ProductTag, ProductVariant
+    for model in (Product, ProductImage, ProductCategory, ProductVariant, ProductTag, ProductReview):
+        post_save.connect(_shop_catalog_changed, sender=model, dispatch_uid=f'shop_cache_save_{model.__name__}')
+        post_delete.connect(_shop_catalog_changed, sender=model, dispatch_uid=f'shop_cache_delete_{model.__name__}')
+
+
+_connect_shop_invalidation()
