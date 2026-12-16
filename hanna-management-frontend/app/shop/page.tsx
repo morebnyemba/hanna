@@ -31,7 +31,6 @@ export default async function ShopHome() {
     ...SECTIONS.map((s) => getListingSafe({ section: s.key, sort: 'featured', in_stock: true, page_size: 8 })),
   ]);
   const counts = new Map(summaries.map((s) => [s.key, s.count]));
-  const images = new Map(home.sections.map((s) => [s.key, s.image]));
   const totalProducts = summaries.reduce((n, s) => n + s.count, 0);
   const { reviews } = home;
   const showRating = reviews.average !== null && reviews.count >= 5;
@@ -55,6 +54,8 @@ export default async function ShopHome() {
     <div>
       {/* Hero */}
       <section className="relative overflow-hidden bg-brand-950 text-white">
+        <Image src="/shop/stock/hero.jpg" alt="" fill priority sizes="100vw" className="object-cover object-center opacity-40" />
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-brand-950 via-brand-950/85 to-brand-950/30" />
         <div aria-hidden className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-500/40 blur-3xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-40 right-0 h-[28rem] w-[28rem] rounded-full bg-amber-400/20 blur-3xl" />
         <div className="relative mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:py-16 lg:grid-cols-[1.1fr_1fr] lg:items-center">
@@ -102,40 +103,33 @@ export default async function ShopHome() {
           </div>
 
           <ul className="hidden grid-cols-2 gap-3 sm:grid sm:gap-4" aria-label="Featured departments">
-            {heroTiles.map((s, i) => {
-              const img = images.get(s.key);
-              return (
-                <li key={s.key} className={cn(i === 0 && 'row-span-2')}>
-                  <Link
-                    href={`/shop/${s.key}`}
-                    className={cn(
-                      'group relative flex h-full min-h-40 flex-col justify-end overflow-hidden rounded-3xl bg-gradient-to-br p-4 text-ink shadow-xl ring-1 ring-white/10 transition hover:-translate-y-1',
-                      s.accent.gradient,
-                      i === 0 && 'min-h-[21rem]',
-                    )}
-                  >
-                    {img ? (
-                      <Image
-                        src={img.url}
-                        alt=""
-                        fill
-                        priority={i < 2}
-                        sizes="(min-width: 1024px) 280px, 45vw"
-                        className="object-contain p-6 pb-16 transition-transform duration-500 group-hover:scale-105"
-                      />
-                    ) : (
-                      <Icon name={s.icon} className={cn('absolute right-4 top-4 opacity-80', s.accent.text, i === 0 ? 'h-24 w-24' : 'h-12 w-12')} />
-                    )}
-                    <span className="relative">
-                      <span className="block text-lg font-extrabold">{s.name}</span>
-                      <span className="flex items-center gap-1 text-xs font-semibold text-ink-muted">
-                        Shop now <Icon name="arrowRight" className="h-3 w-3 transition-transform group-hover:translate-x-1" />
-                      </span>
+            {heroTiles.map((s, i) => (
+              <li key={s.key} className={cn(i === 0 && 'row-span-2')}>
+                <Link
+                  href={`/shop/${s.key}`}
+                  className={cn(
+                    'group relative flex h-full min-h-44 flex-col justify-end overflow-hidden rounded-3xl p-4 shadow-2xl ring-1 ring-white/15 transition hover:-translate-y-1',
+                    i === 0 && 'min-h-[22rem]',
+                  )}
+                >
+                  <Image
+                    src={s.photo}
+                    alt=""
+                    fill
+                    priority={i === 0}
+                    sizes="(min-width: 1024px) 300px, 45vw"
+                    className="object-cover transition-transform duration-700 group-hover:scale-105"
+                  />
+                  <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                  <span className="relative">
+                    <span className="block text-lg font-extrabold text-white">{s.name}</span>
+                    <span className="flex items-center gap-1 text-xs font-semibold text-white/85">
+                      {s.tagline} <Icon name="arrowRight" className="h-3 w-3 transition-transform group-hover:translate-x-1" />
                     </span>
-                  </Link>
-                </li>
-              );
-            })}
+                  </span>
+                </Link>
+              </li>
+            ))}
           </ul>
         </div>
       </section>
@@ -165,20 +159,16 @@ export default async function ShopHome() {
           </h2>
           <ul className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
             {SECTIONS.map((s) => {
-              const img = images.get(s.key);
               const n = counts.get(s.key);
               return (
                 <li key={s.key}>
-                  <Link href={`/shop/${s.key}`} className="group flex flex-col items-center gap-2 text-center">
-                    <span className={cn('relative grid aspect-square w-full place-items-center overflow-hidden rounded-2xl bg-gradient-to-br transition group-hover:shadow-lg', s.accent.gradient)}>
-                      {img ? (
-                        <Image src={img.url} alt="" fill sizes="(min-width: 640px) 180px, 30vw" className="object-contain p-3 transition-transform duration-300 group-hover:scale-110" />
-                      ) : (
-                        <Icon name={s.icon} className={cn('h-10 w-10 transition-transform group-hover:scale-110', s.accent.text)} />
-                      )}
+                  <Link href={`/shop/${s.key}`} className="group relative flex aspect-[4/5] flex-col justify-end overflow-hidden rounded-2xl p-3 transition hover:shadow-lg sm:aspect-[3/4]">
+                    <Image src={s.photo} alt="" fill sizes="(min-width: 640px) 200px, 33vw" className="object-cover transition-transform duration-500 group-hover:scale-110" />
+                    <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
+                    <span className="relative text-white">
+                      <span className="block text-sm font-extrabold sm:text-base">{s.name}</span>
+                      {n ? <span className="text-xs text-white/80">{n} {n === 1 ? 'item' : 'items'}</span> : null}
                     </span>
-                    <span className="text-sm font-bold group-hover:text-brand-700">{s.name}</span>
-                    {n ? <span className="-mt-2 text-xs text-ink-subtle">{n} {n === 1 ? 'item' : 'items'}</span> : null}
                   </Link>
                 </li>
               );
@@ -285,12 +275,14 @@ export default async function ShopHome() {
 
         <RecentlyViewed />
 
-        <section className="my-10 grid gap-6 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 to-brand-950 p-6 text-white sm:p-10 lg:grid-cols-2 lg:items-center">
-          <div>
+        <section className="relative my-10 grid gap-6 overflow-hidden rounded-3xl bg-brand-950 p-6 text-white sm:p-10 lg:grid-cols-2 lg:items-center">
+          <Image src="/shop/stock/solar-field.jpg" alt="" fill sizes="(min-width: 1280px) 1240px, 100vw" className="object-cover opacity-50" />
+          <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-brand-950 via-brand-950/80 to-brand-900/30" />
+          <div className="relative">
             <h2 className="text-2xl font-extrabold sm:text-3xl">Not sure what you need?</h2>
             <p className="mt-2 text-brand-100">Tell us what you want to power and our team will recommend the right system.</p>
           </div>
-          <div className="flex flex-wrap gap-3 lg:justify-end">
+          <div className="relative flex flex-wrap gap-3 lg:justify-end">
             <ButtonLink href="/shop/solar-calculator" size="lg" className="bg-white text-brand-800 hover:bg-brand-50">
               Use the solar calculator
             </ButtonLink>

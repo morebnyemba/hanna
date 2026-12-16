@@ -12,6 +12,8 @@ export interface SectionMeta {
   tagline: string;
   description: string;
   collections?: { key: string; name: string; description: string }[];
+  /** Self-hosted lifestyle photo (public/shop/stock, Unsplash License). Department imagery only, never a product photo. */
+  photo: string;
   /** Icon name from _ui/Icon. */
   icon: string;
   /** Literal Tailwind classes (kept literal so Tailwind can see them). */
@@ -21,6 +23,7 @@ export interface SectionMeta {
 export const SECTIONS: SectionMeta[] = [
   {
     key: 'solar',
+    photo: '/shop/stock/solar.jpg',
     icon: 'sun',
     accent: { soft: 'bg-amber-50', text: 'text-amber-700', gradient: 'from-amber-100 via-orange-50 to-white' },
     name: 'Solar',
@@ -30,6 +33,7 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'appliances',
+    photo: '/shop/stock/appliances.jpg',
     icon: 'fridge',
     accent: { soft: 'bg-sky-50', text: 'text-sky-700', gradient: 'from-sky-100 via-cyan-50 to-white' },
     name: 'Appliances',
@@ -39,6 +43,7 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'phones',
+    photo: '/shop/stock/phones.jpg',
     icon: 'phone',
     accent: { soft: 'bg-violet-50', text: 'text-violet-700', gradient: 'from-violet-100 via-fuchsia-50 to-white' },
     name: 'Phones',
@@ -48,6 +53,7 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'starlink',
+    photo: '/shop/stock/starlink.jpg',
     icon: 'satellite',
     accent: { soft: 'bg-slate-100', text: 'text-slate-700', gradient: 'from-slate-200 via-slate-50 to-white' },
     name: 'Starlink',
@@ -57,6 +63,7 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'tech',
+    photo: '/shop/stock/tech.jpg',
     icon: 'laptop',
     accent: { soft: 'bg-emerald-50', text: 'text-emerald-700', gradient: 'from-emerald-100 via-teal-50 to-white' },
     name: 'Tech',
@@ -66,6 +73,7 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'furniture',
+    photo: '/shop/stock/furniture.jpg',
     icon: 'sofa',
     accent: { soft: 'bg-rose-50', text: 'text-rose-700', gradient: 'from-rose-100 via-orange-50 to-white' },
     name: 'Furniture',

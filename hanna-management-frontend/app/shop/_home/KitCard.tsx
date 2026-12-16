@@ -4,7 +4,6 @@ import { formatMoney, productHref, whatsappLink } from '../_lib/format';
 import type { SolarKit } from '../_lib/types';
 import { ButtonLink } from '../_ui/Button';
 import { Icon, WhatsAppIcon } from '../_ui/Icon';
-import { ProductPlaceholder } from '../_ui/Placeholder';
 
 export function KitCard({ kit }: { kit: SolarKit }) {
   const wa = whatsappLink(`Hi Hanna, I'm interested in the ${kit.name} (${kit.system_size}kW) solar kit at ${formatMoney(kit.price, kit.currency)}.`);
@@ -15,7 +14,7 @@ export function KitCard({ kit }: { kit: SolarKit }) {
         {kit.image ? (
           <Image src={kit.image.url} alt="" fill sizes="(min-width: 1024px) 400px, 90vw" className="object-contain p-4" />
         ) : (
-          <ProductPlaceholder section="solar" name={kit.name} className="bg-none" />
+          <Image src="/shop/stock/solar.jpg" alt="" fill sizes="(min-width: 1024px) 400px, 90vw" className="object-cover" />
         )}
         <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-ink px-3 py-1 text-xs font-bold text-white">
           <Icon name="bolt" className="h-3.5 w-3.5" /> {Number(kit.system_size)}kW system
