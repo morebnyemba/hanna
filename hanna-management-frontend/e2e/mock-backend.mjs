@@ -22,7 +22,7 @@ const card = (id, name, section, price, extra = {}) => ({
   stock_left: null,
   section,
   category: { id: 1, name: section },
-  image: null,
+  image: extra.noImage ? null : { url: `http://localhost:${PORT}/media/${section}-${id}.svg`, alt: name },
   tags: [],
   rating: 4.5,
   review_count: 2,
@@ -36,8 +36,24 @@ const PRODUCTS = [
   card(2, '550W Solar Panel', 'solar', '120.00'),
   card(3, 'Double Door Fridge', 'appliances', '640.00', { brand: 'Samsung' }),
   card(4, 'Galaxy A55 Smartphone', 'phones', '399.00', { brand: 'Samsung' }),
-  card(5, 'Sold Out Battery', 'solar', '1200.00', { stock_status: 'out_of_stock' }),
+  card(5, 'Sold Out Battery', 'solar', '1200.00', { stock_status: 'out_of_stock', noImage: true }),
+  card(6, 'Lithium Battery 5kWh', 'solar', '1450.00', { brand: 'Pylontech' }),
+  card(7, 'Starlink Standard Kit', 'starlink', '450.00', { brand: 'Starlink' }),
+  card(8, '55" Smart TV', 'tech', '520.00', { brand: 'Hisense', compare_at_price: '599.00', discount_percent: 13 }),
 ];
+
+const COLORS = { solar: ['#f59e0b', '#fde68a'], appliances: ['#0284c7', '#bae6fd'], phones: ['#7c3aed', '#ddd6fe'], starlink: ['#334155', '#cbd5e1'], tech: ['#059669', '#a7f3d0'], furniture: ['#e11d48', '#fecdd3'] };
+function productSvg(section) {
+  const [c, light] = COLORS[section] || ['#4f46e5', '#c7d2fe'];
+  const shapes = {
+    solar: `<rect x="60" y="70" width="280" height="200" rx="10" fill="${c}"/><g stroke="${light}" stroke-width="4">${[1, 2, 3].map((i) => `<line x1="${60 + i * 70}" y1="70" x2="${60 + i * 70}" y2="270"/>`).join('')}<line x1="60" y1="170" x2="340" y2="170"/></g><rect x="185" y="270" width="30" height="70" fill="#94a3b8"/>`,
+    appliances: `<rect x="120" y="40" width="160" height="320" rx="16" fill="${c}"/><line x1="120" y1="150" x2="280" y2="150" stroke="${light}" stroke-width="6"/><rect x="250" y="80" width="10" height="40" rx="4" fill="${light}"/><rect x="250" y="180" width="10" height="60" rx="4" fill="${light}"/>`,
+    phones: `<rect x="135" y="40" width="130" height="320" rx="24" fill="#0f172a"/><rect x="145" y="60" width="110" height="270" rx="12" fill="${c}"/><circle cx="200" cy="345" r="6" fill="${light}"/>`,
+    starlink: `<ellipse cx="200" cy="160" rx="130" ry="90" fill="${light}" stroke="${c}" stroke-width="10"/><rect x="190" y="240" width="20" height="110" fill="${c}"/><rect x="140" y="345" width="120" height="14" rx="6" fill="${c}"/>`,
+    tech: `<rect x="50" y="80" width="300" height="190" rx="10" fill="#0f172a"/><rect x="62" y="92" width="276" height="166" rx="4" fill="${c}"/><rect x="170" y="270" width="60" height="50" fill="#475569"/><rect x="120" y="318" width="160" height="12" rx="6" fill="#475569"/>`,
+  };
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="white"/>${shapes[section] || shapes.tech}</svg>`;
+}
 
 const SECTIONS = ['solar', 'appliances', 'phones', 'starlink', 'tech', 'furniture'].map((key) => ({
   key,
@@ -175,6 +191,45 @@ const server = http.createServer(async (req, res) => {
   let m;
 
   if (path === '/__reset') return reset(), ok({ ok: true });
+  if ((m = path.match(/^\/media\/([a-z]+)-\d+\.svg$/))) {
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' });
+    return res.end(productSvg(m[1]));
+  }
+  if (path === '/crm-api/shop/home/') {
+    const img = (key) => {
+      const p = PRODUCTS.find((x) => x.section === key && x.image);
+      return p ? p.image : null;
+    };
+    return ok({
+      sections: SECTIONS.map((s) => ({ key: s.key, image: img(s.key) })),
+      kits: [
+        {
+          id: 1, name: '5kW Home Backup Kit', system_size: '5.00', description: '', price: '2400.00', currency: 'USD',
+          parts_total: '2780.00', saving: '380.00', image: PRODUCTS[0].image,
+          items: [
+            { name: '5kVA Hybrid Inverter', quantity: 1, slug: PRODUCTS[0].slug },
+            { name: '550W Solar Panel', quantity: 4, slug: PRODUCTS[1].slug },
+            { name: 'Lithium Battery 5kWh', quantity: 1, slug: PRODUCTS[5].slug },
+          ],
+        },
+        {
+          id: 2, name: '3kW Starter Kit', system_size: '3.00', description: '', price: '1500.00', currency: 'USD',
+          parts_total: null, saving: null, image: null,
+          items: [{ name: '3kVA Inverter', quantity: 1, slug: null }, { name: '550W Solar Panel', quantity: 2, slug: PRODUCTS[1].slug }],
+        },
+      ],
+      brands: ['Hanna', 'Samsung', 'Pylontech', 'Hisense', 'Starlink'].map((name) => ({ name, count: PRODUCTS.filter((p) => p.brand === name).length })),
+      reviews: {
+        average: 4.7,
+        count: 12,
+        highlights: [
+          { name: 'Tendai', rating: 5, comment: 'Installed in a day and we have had no ZESA worries since.', verified: true, product_name: PRODUCTS[0].name, product_slug: PRODUCTS[0].slug },
+          { name: 'Chipo', rating: 5, comment: 'Fridge arrived the next morning, well packed.', verified: true, product_name: PRODUCTS[2].name, product_slug: PRODUCTS[2].slug },
+          { name: 'Farai', rating: 4, comment: 'Good phone, fair price, paid with EcoCash easily.', verified: false, product_name: PRODUCTS[3].name, product_slug: PRODUCTS[3].slug },
+        ],
+      },
+    });
+  }
   if (path === '/crm-api/shop/sections/') return ok({ sections: SECTIONS });
   if (path === '/crm-api/shop/sitemap/') return ok({ products: PRODUCTS.map((p) => ({ slug: p.slug, updated_at: null })), categories: [] });
   if (path === '/crm-api/shop/suggest/') {

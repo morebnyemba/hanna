@@ -51,6 +51,7 @@ export default async function CollectionPage({ params, searchParams }: Props) {
       query={query}
       data={data}
       apiParams={{ section, collection }}
+      section={section}
       listName={`${found.meta.name} / ${found.col.name}`}
     />
   );

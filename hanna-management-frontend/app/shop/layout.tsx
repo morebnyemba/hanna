@@ -23,6 +23,9 @@ export const metadata: Metadata = {
   alternates: { canonical: '/shop' },
 };
 
+/** Ops-controlled promo line, e.g. "Free delivery in Harare on orders over $500". */
+const ANNOUNCEMENT = process.env.NEXT_PUBLIC_SHOP_ANNOUNCEMENT;
+
 export const viewport: Viewport = {
   themeColor: '#4f46e5',
 };
@@ -34,6 +37,9 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
       <a href="#main" className="sr-only z-50 rounded-lg bg-brand-600 px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
         Skip to content
       </a>
+      {ANNOUNCEMENT && (
+        <p className="bg-ink px-4 py-2 text-center text-xs font-semibold text-white sm:text-sm">{ANNOUNCEMENT}</p>
+      )}
       <ShopHeader sections={sections} />
       <main id="main" className="flex-1">
         {children}

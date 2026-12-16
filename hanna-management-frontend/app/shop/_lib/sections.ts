@@ -12,11 +12,17 @@ export interface SectionMeta {
   tagline: string;
   description: string;
   collections?: { key: string; name: string; description: string }[];
+  /** Icon name from _ui/Icon. */
+  icon: string;
+  /** Literal Tailwind classes (kept literal so Tailwind can see them). */
+  accent: { soft: string; text: string; gradient: string };
 }
 
 export const SECTIONS: SectionMeta[] = [
   {
     key: 'solar',
+    icon: 'sun',
+    accent: { soft: 'bg-amber-50', text: 'text-amber-700', gradient: 'from-amber-100 via-orange-50 to-white' },
     name: 'Solar',
     title: 'Solar Panels, Inverters & Batteries',
     tagline: 'Power that keeps the lights on',
@@ -24,6 +30,8 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'appliances',
+    icon: 'fridge',
+    accent: { soft: 'bg-sky-50', text: 'text-sky-700', gradient: 'from-sky-100 via-cyan-50 to-white' },
     name: 'Appliances',
     title: 'Home Appliances',
     tagline: 'Everything for a modern home',
@@ -31,6 +39,8 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'phones',
+    icon: 'phone',
+    accent: { soft: 'bg-violet-50', text: 'text-violet-700', gradient: 'from-violet-100 via-fuchsia-50 to-white' },
     name: 'Phones',
     title: 'Phones & Tablets',
     tagline: 'Smartphones, tablets & accessories',
@@ -38,6 +48,8 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'starlink',
+    icon: 'satellite',
+    accent: { soft: 'bg-slate-100', text: 'text-slate-700', gradient: 'from-slate-200 via-slate-50 to-white' },
     name: 'Starlink',
     title: 'Starlink Kits & Installation',
     tagline: 'High-speed internet anywhere',
@@ -45,6 +57,8 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'tech',
+    icon: 'laptop',
+    accent: { soft: 'bg-emerald-50', text: 'text-emerald-700', gradient: 'from-emerald-100 via-teal-50 to-white' },
     name: 'Tech',
     title: 'Computers & Electronics',
     tagline: 'Laptops, networking & smart home',
@@ -52,6 +66,8 @@ export const SECTIONS: SectionMeta[] = [
   },
   {
     key: 'furniture',
+    icon: 'sofa',
+    accent: { soft: 'bg-rose-50', text: 'text-rose-700', gradient: 'from-rose-100 via-orange-50 to-white' },
     name: 'Furniture',
     title: 'Furniture',
     tagline: 'Fitted, bedroom, kitchen & luxury pieces',

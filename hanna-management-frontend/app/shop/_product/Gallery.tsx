@@ -4,11 +4,16 @@ import Image from 'next/image';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { ProductImage } from '../_lib/types';
+import { ProductPlaceholder } from '../_ui/Placeholder';
 
-export function Gallery({ images, name }: { images: ProductImage[]; name: string }) {
+export function Gallery({ images, name, section = null }: { images: ProductImage[]; name: string; section?: string | null }) {
   const [index, setIndex] = useState(0);
   if (!images.length) {
-    return <div className="flex aspect-square items-center justify-center rounded-2xl bg-surface text-ink-subtle">No image yet</div>;
+    return (
+      <div className="aspect-square overflow-hidden rounded-2xl">
+        <ProductPlaceholder section={section} name={name} />
+      </div>
+    );
   }
   const current = images[Math.min(index, images.length - 1)];
   return (

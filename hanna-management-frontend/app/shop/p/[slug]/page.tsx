@@ -95,7 +95,7 @@ export default async function ProductPage({ params }: Props) {
     <div className="mx-auto max-w-7xl px-4 py-6">
       <Breadcrumbs items={crumbs} />
       <div className="mt-4 grid gap-8 lg:grid-cols-2 lg:gap-12">
-        <Gallery images={product.images} name={product.name} />
+        <Gallery images={product.images} name={product.name} section={product.section} />
         <div>
           {product.brand && <p className="text-sm font-semibold uppercase tracking-wide text-ink-subtle">{product.brand}</p>}
           <h1 className="mt-1 text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl">{product.name}</h1>

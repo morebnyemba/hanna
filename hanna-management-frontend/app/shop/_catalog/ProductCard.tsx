@@ -2,6 +2,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { productHref } from '../_lib/format';
 import type { ProductCardData } from '../_lib/types';
+import { ProductPlaceholder } from '../_ui/Placeholder';
 import { Price } from '../_ui/Price';
 import { Stars } from '../_ui/Stars';
 import { StockBadge } from '../_ui/StockBadge';
@@ -22,7 +23,7 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             priority={priority}
           />
         ) : (
-          <span className="flex h-full items-center justify-center text-sm text-ink-subtle">No image yet</span>
+          <ProductPlaceholder section={product.section} name={product.name} />
         )}
         <span className="absolute left-2 top-2 flex flex-col items-start gap-1">
           {product.discount_percent ? (
@@ -79,9 +80,9 @@ export function ProductRail({ title, href, products }: { title: string; href?: s
           </Link>
         )}
       </div>
-      <ul className="shop-scroll-x -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:gap-4">
-        {products.map((p) => (
-          <li key={p.id} className="w-[46%] shrink-0 snap-start sm:w-[30%] lg:w-[23%]">
+      <ul className="shop-scroll-x -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:gap-4 lg:mx-0 lg:grid lg:grid-cols-4 lg:overflow-visible lg:px-0">
+        {products.slice(0, 8).map((p) => (
+          <li key={p.id} className="w-[46%] shrink-0 snap-start sm:w-[30%] lg:w-auto">
             <ProductCard product={p} />
           </li>
         ))}

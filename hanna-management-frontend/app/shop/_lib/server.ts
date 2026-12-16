@@ -9,7 +9,7 @@
 import { notFound } from 'next/navigation';
 import type { ListingQuery } from './listing';
 import { toSearchParams } from './listing';
-import type { ListingResponse, ProductDetail, SectionSummary } from './types';
+import type { HomeData, ListingResponse, ProductDetail, SectionSummary } from './types';
 
 const API_BASE = (
   process.env.SHOP_API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'https://backend.hanna.co.zw'
@@ -76,4 +76,14 @@ export async function getSitemapEntries() {
     '/crm-api/shop/sitemap/',
     { revalidate: 3600 },
   );
+}
+
+/** Home merchandising (section photos, kits, brands, reviews). Never throws. */
+export async function getHome(): Promise<HomeData> {
+  try {
+    return await shopGet<HomeData>('/crm-api/shop/home/');
+  } catch (err) {
+    console.error('[shop] home fetch failed', err);
+    return { sections: [], kits: [], brands: [], reviews: { average: null, count: 0, highlights: [] } };
+  }
 }

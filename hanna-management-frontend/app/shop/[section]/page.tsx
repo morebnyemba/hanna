@@ -48,13 +48,14 @@ export default async function SectionPage({ params, searchParams }: Props) {
       query={query}
       data={data}
       apiParams={{ section }}
+      section={section}
       listName={meta.name}
     >
       {meta.collections && (
         <ul className="mt-4 flex flex-wrap gap-2" aria-label={`${meta.name} collections`}>
           {meta.collections.map((c) => (
             <li key={c.key}>
-              <Link href={`/shop/${section}/${c.key}`} className="inline-flex h-10 items-center rounded-full border border-line px-4 text-sm font-medium hover:border-brand-300 hover:bg-brand-50">
+              <Link href={`/shop/${section}/${c.key}`} className="inline-flex h-10 items-center rounded-full border border-line bg-white/80 px-4 text-sm font-medium hover:border-brand-300 hover:bg-white">
                 {c.name}
               </Link>
             </li>

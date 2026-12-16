@@ -4,12 +4,19 @@ test.beforeEach(async ({ request }) => {
   await request.post('http://localhost:4100/__reset');
 });
 
-test('home shows departments and product rails', async ({ page }) => {
+test('home merchandises departments, kits, deals and real reviews', async ({ page }) => {
   await page.goto('/shop');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('delivered across Zimbabwe');
-  const departments = page.getByRole('list', { name: 'Departments' });
-  await expect(departments.getByRole('link', { name: /Appliances/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Popular in Solar' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Power your home');
+  await expect(page.getByRole('heading', { name: 'Shop by department' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Ready-to-install solar kits' })).toBeVisible();
+  const kit = page.getByRole('article').filter({ hasText: '5kW Home Backup Kit' });
+  await expect(kit.getByText('Save $380.00')).toBeVisible();
+  await expect(kit.getByRole('link', { name: /Order this kit/ })).toHaveAttribute('href', /wa\.me\/263770000000/);
+  await expect(page.getByText('−13%').first()).toBeVisible(); // deals surface even when too few for their own rail
+  // Sparse departments are merged into one grid instead of near-empty rails.
+  await expect(page.getByRole('heading', { name: /Popular in Solar/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /More to explore|Featured products/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What customers say' })).toBeVisible();
 });
 
 test('section listing filters are reflected in the URL', async ({ page, isMobile }) => {

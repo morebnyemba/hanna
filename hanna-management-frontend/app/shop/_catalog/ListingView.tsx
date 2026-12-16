@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import { whatsappLink } from '../_lib/format';
+import { sectionMeta } from '../_lib/sections';
+import { cn } from '@/lib/utils';
 import { hasFilters, type ListingQuery, listingHref, toSearchParams } from '../_lib/listing';
 import type { ListingResponse } from '../_lib/types';
 import { ButtonLink } from '../_ui/Button';
@@ -49,6 +51,7 @@ export function ListingView({
   data,
   apiParams,
   listName,
+  section,
   children,
 }: {
   base: string;
@@ -59,8 +62,11 @@ export function ListingView({
   data: ListingResponse | null;
   apiParams: Record<string, string>;
   listName: string;
+  /** Department key: gives the header its colour and icon. */
+  section?: string;
   children?: React.ReactNode;
 }) {
+  const meta = sectionMeta(section);
   const help = whatsappLink(query.q ? `Hi Hanna, I'm looking for "${query.q}". Can you help?` : `Hi Hanna, I'm looking for something in ${title}.`);
   if (!data) {
     return (
@@ -78,11 +84,23 @@ export function ListingView({
   return (
     <div className="mx-auto max-w-7xl px-4 py-6">
       <Breadcrumbs items={breadcrumbs} />
-      <div className="mt-3 flex flex-col gap-1">
-        <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{title}</h1>
-        {intro && <p className="max-w-3xl text-sm text-ink-muted sm:text-base">{intro}</p>}
-      </div>
-      {children}
+      {meta ? (
+        <div className={cn('relative mt-3 overflow-hidden rounded-3xl bg-gradient-to-br px-5 py-6 sm:px-8 sm:py-8', meta.accent.gradient)}>
+          <Icon name={meta.icon} className={cn('pointer-events-none absolute -right-4 -top-4 h-40 w-40 opacity-15 sm:h-52 sm:w-52', meta.accent.text)} />
+          <p className={cn('text-xs font-bold uppercase tracking-wider', meta.accent.text)}>{meta.tagline}</p>
+          <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-4xl">{title}</h1>
+          {intro && <p className="mt-2 max-w-2xl text-sm text-ink-muted sm:text-base">{intro}</p>}
+          {children}
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-col gap-1">
+            <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{title}</h1>
+            {intro && <p className="max-w-3xl text-sm text-ink-muted sm:text-base">{intro}</p>}
+          </div>
+          {children}
+        </>
+      )}
       <div className="mt-6 flex gap-8">
         <FilterSidebar base={base} query={query} facets={data.facets} />
         <div className="min-w-0 flex-1">
@@ -128,6 +146,17 @@ export function ListingView({
             <>
               <ProductGrid products={data.results} priorityCount={data.page === 1 ? 4 : 0} />
               <LoadMore apiQuery={apiQuery} page={data.page} pages={data.pages} total={data.count} pageSize={data.page_size} />
+              {data.pages <= 1 && help && (
+                <div className="mt-6 flex flex-col items-start gap-3 rounded-2xl border border-dashed border-line p-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-semibold">Can’t find what you need?</p>
+                    <p className="text-sm text-ink-muted">Tell us the model or what it’s for. We can source it and quote you on WhatsApp.</p>
+                  </div>
+                  <ButtonLink href={help} variant="whatsapp" className="shrink-0">
+                    Request a product
+                  </ButtonLink>
+                </div>
+              )}
               <ListingTracker listName={listName} products={data.results} query={query.q} />
             </>
           )}

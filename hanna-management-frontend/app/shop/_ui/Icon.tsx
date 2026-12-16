@@ -23,6 +23,14 @@ const paths: Record<string, string> = {
   lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
   info: 'M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z',
   arrowRight: 'M5 12h14m-6-6 6 6-6 6',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  fridge: 'M6 2h12v20H6zM6 9h12M9 5v2M9 12v3',
+  satellite: 'M4 10a6 6 0 0 1 10 10L4 10Zm5 5-3 3m10-14a4 4 0 0 1 4 4m-4-8a8 8 0 0 1 8 8',
+  laptop: 'M4 5h16v11H4zM2 19h20',
+  sofa: 'M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3M3 11a2 2 0 0 1 2 2v2h14v-2a2 2 0 1 1 4 0v5H1v-5a2 2 0 0 1 2-2Zm2 7v2m14-2v2',
+  star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3Z',
+  sparkle: 'M12 3v4m0 10v4M3 12h4m10 0h4M6.3 6.3l2.1 2.1m7.2 7.2 2.1 2.1m0-11.4-2.1 2.1m-7.2 7.2-2.1 2.1',
+  bolt: 'M13 2 4 14h7l-1 8 9-12h-7l1-8Z',
 };
 
 export function Icon({ name, className = 'h-5 w-5', ...props }: { name: keyof typeof paths | string } & SVGProps<SVGSVGElement>) {

@@ -160,3 +160,27 @@ export interface OrderSummary {
   delivery_city?: string;
   preferred_delivery_time?: string;
 }
+
+export interface SolarKit {
+  id: number;
+  name: string;
+  system_size: string;
+  description: string;
+  price: string;
+  currency: string;
+  parts_total: string | null;
+  saving: string | null;
+  image: ProductImage | null;
+  items: { name: string; quantity: number; slug: string | null }[];
+}
+
+export interface HomeData {
+  sections: { key: string; image: ProductImage | null }[];
+  kits: SolarKit[];
+  brands: { name: string; count: number }[];
+  reviews: {
+    average: number | null;
+    count: number;
+    highlights: { name: string; rating: number; comment: string; verified: boolean; product_name: string; product_slug: string }[];
+  };
+}
