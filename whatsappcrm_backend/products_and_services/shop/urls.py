@@ -22,6 +22,7 @@ urlpatterns = [
     path('checkout/options/', views.checkout_options, name='checkout-options'),
     path('checkout/quote/', views.checkout_quote, name='checkout-quote'),
     path('checkout/', views.checkout, name='checkout'),
+    path('orders/lookup/', views.order_lookup, name='order-lookup'),
     path('orders/<str:order_number>/', views.order_status, name='order-status'),
     path('orders/<str:order_number>/pay/', views.order_pay, name='order-pay'),
     path('admin/funnel/', views.funnel, name='funnel'),

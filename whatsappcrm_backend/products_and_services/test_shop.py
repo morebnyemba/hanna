@@ -481,3 +481,32 @@ class ConversionsTests(ShopTestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 mark_order_paid(order)
         delay.assert_not_called()
+
+
+class ServerKeyThrottleTests(ShopTestCase):
+    @override_settings(SHOP_SERVER_KEY='srv-key')
+    def test_storefront_server_bypasses_ip_throttle(self):
+        from rest_framework.settings import api_settings
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, 'shop_search': '2/hour'}
+        with patch('rest_framework.throttling.SimpleRateThrottle.THROTTLE_RATES', rates):
+            for _ in range(2):
+                self.assertEqual(self.client.get('/crm-api/shop/sections/').status_code, 200)
+            self.assertEqual(self.client.get('/crm-api/shop/sections/').status_code, 429)
+            ok = self.client.get('/crm-api/shop/sections/', HTTP_X_SHOP_SERVER_KEY='srv-key')
+            self.assertEqual(ok.status_code, 200)
+            bad = self.client.get('/crm-api/shop/sections/', HTTP_X_SHOP_SERVER_KEY='wrong')
+            self.assertEqual(bad.status_code, 429)
+
+
+class OrderLookupTests(ShopTestCase):
+    def test_lookup_by_phone_or_email(self):
+        self.add(make_product('Router', stock=3))
+        res = self.checkout({**CUSTOMER, 'email': 'tm@example.com'})
+        number = res.data['order_number']
+        url = '/crm-api/shop/orders/lookup/'
+        ok = self.client.post(url, {'order_number': number.lower(), 'contact': '+263 77 123 4567'}, format='json')
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(order_number_from_token(ok.data['order_token']), number)
+        self.assertEqual(self.client.post(url, {'order_number': number, 'contact': 'TM@example.com'}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(url, {'order_number': number, 'contact': '0772222222'}, format='json').status_code, 404)
+        self.assertEqual(self.client.post(url, {'order_number': 'WA-NOPE', 'contact': '0771234567'}, format='json').status_code, 404)

@@ -690,6 +690,8 @@ CACHES = {
 # Leave the URL blank to rely on time-based revalidation only.
 SHOP_REVALIDATE_URL = os.getenv('SHOP_REVALIDATE_URL', '')  # e.g. https://hanna.co.zw/api/revalidate
 SHOP_REVALIDATE_SECRET = os.getenv('SHOP_REVALIDATE_SECRET', '')
+# Shared key the Next.js server sends (X-Shop-Server-Key) so server rendering isn't IP-throttled.
+SHOP_SERVER_KEY = os.getenv('SHOP_SERVER_KEY', '')
 # Cache for public shop listings (seconds). Fails open if the cache is down.
 SHOP_LISTING_CACHE_SECONDS = int(os.getenv('SHOP_LISTING_CACHE_SECONDS', '120'))
 # Meta Conversions API (server-side purchase events). Both blank = disabled.

@@ -7,7 +7,9 @@ with the signed token returned at checkout.
 """
 import logging
 
+from django.conf import settings
 from django.db import transaction
+from django.utils.crypto import constant_time_compare
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -34,7 +36,18 @@ logger = logging.getLogger(__name__)
 
 
 class ShopSearchThrottle(AnonRateThrottle):
+    """
+    Per-IP limit for catalogue reads. The Next.js server renders pages for
+    every visitor from one IP, so it identifies itself with SHOP_SERVER_KEY
+    and is exempt (it has its own data cache in front of us).
+    """
     scope = 'shop_search'
+
+    def allow_request(self, request, view):
+        key = getattr(settings, 'SHOP_SERVER_KEY', '')
+        if key and constant_time_compare(request.headers.get('X-Shop-Server-Key', ''), key):
+            return True
+        return super().allow_request(request, view)
 
 
 class ShopCheckoutThrottle(AnonRateThrottle):
@@ -443,6 +456,41 @@ def order_status(request, order_number):
     if order is None:
         return Response({'error': 'This order link is invalid or has expired.'}, status=status.HTTP_404_NOT_FOUND)
     return Response(order_summary(order))
+
+
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([ShopCheckoutThrottle])
+def order_lookup(request):
+    """
+    POST /crm-api/shop/orders/lookup/ {order_number, contact}
+    `contact` is the phone number or email used at checkout. Returns the
+    order's access token so the customer can open their order page.
+    Throttled and deliberately vague on failure to resist enumeration.
+    """
+    from customer_data.models import Order
+    number = (request.data.get('order_number') or '').strip().upper()
+    contact = (request.data.get('contact') or '').strip()
+    not_found = Response(
+        {'error': "We couldn't find an order with those details. Check the order number and the phone or email you used."},
+        status=status.HTTP_404_NOT_FOUND,
+    )
+    if not number or not contact:
+        return not_found
+    order = Order.objects.filter(order_number__iexact=number, sales_channel=Order.SalesChannel.WEB_SHOP).first()
+    if order is None:
+        return not_found
+    matched = False
+    if '@' in contact:
+        matched = bool(order.contact_email) and order.contact_email.lower() == contact.lower()
+    else:
+        try:
+            matched = normalize_phone(contact) == order.contact_phone
+        except InvalidPhone:
+            matched = False
+    if not matched:
+        return not_found
+    return Response({'order_number': order.order_number, 'order_token': make_order_token(order.order_number)})
 
 
 @api_view(['POST'])
