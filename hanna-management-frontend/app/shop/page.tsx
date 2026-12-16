@@ -1,350 +1,123 @@
-'use client';
+import Link from 'next/link';
+import { JsonLd } from './_catalog/JsonLd';
+import { ProductRail } from './_catalog/ProductCard';
+import { SITE_URL, SHOP_NAME } from './_lib/format';
+import { SECTIONS } from './_lib/sections';
+import { getListingSafe, getSections } from './_lib/server';
+import { RecentlyViewed } from './_product/RecentlyViewed';
+import { ButtonLink } from './_ui/Button';
+import { Icon } from './_ui/Icon';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useRouter } from 'next/navigation';
-import apiClient from '@/app/lib/apiClient';
-import { normalizePaginatedResponse } from '@/app/lib/apiUtils';
+const TRUST = [
+  { icon: 'truck', title: 'Delivery across Zimbabwe', body: 'Or collect free from our store' },
+  { icon: 'shield', title: 'Warranty on every product', body: 'Registered when your order ships' },
+  { icon: 'lock', title: 'Secure mobile payments', body: 'EcoCash, InnBucks, O’mari, Telecash' },
+  { icon: 'wrench', title: 'Professional installation', body: 'Solar and Starlink, done right' },
+];
 
-import ShopHeader from './_components/ShopHeader';
-import HeroCarousel from './_components/HeroCarousel';
-import CategoryPills, { type ProductTypeFilter } from './_components/CategoryPills';
-import ProductGrid from './_components/ProductGrid';
-import ProductDetailModal from './_components/ProductDetailModal';
-import CartDrawer, { type Cart } from './_components/CartDrawer';
-import AIAssistantFAB from './_components/AIAssistantFAB';
-import ShopFooter from './_components/ShopFooter';
-import ToastStack, { type ToastData } from './_components/ToastStack';
-import AnnouncementBar from './_components/AnnouncementBar';
-import RecentlyViewed from './_components/RecentlyViewed';
-import { useWishlist } from './_hooks/useWishlist';
-import { useRecentlyViewed } from './_hooks/useRecentlyViewed';
-import type { Product } from './_components/ProductCard';
-
-const PRODUCTS_CACHE_KEY = 'hanna_shop_products_v1';
-
-export default function PublicShopPage() {
-  const router = useRouter();
-
-  // Products
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  // Filters
-  const [selectedType, setSelectedType] = useState<ProductTypeFilter>('all');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [showAvailableOnly, setShowAvailableOnly] = useState<boolean>(false);
-
-  // Cart
-  const [cart, setCart] = useState<Cart | null>(null);
-  const [cartLoading, setCartLoading] = useState(false);
-  const [showCart, setShowCart] = useState(false);
-  const [clearConfirm, setClearConfirm] = useState(false);
-
-  // UI
-  const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [showAssistant, setShowAssistant] = useState(false);
-  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
-
-  // CSRF
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
-
-  // Toasts
-  const [toasts, setToasts] = useState<ToastData[]>([]);
-  const toastId = useRef(0);
-  const pushToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
-    const id = ++toastId.current;
-    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3000);
-  }, []);
-
-  const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '';
-  const { ids: wishlistIdArray, toggle: toggleWishlist } = useWishlist();
-  const wishlistIds = new Set(wishlistIdArray);
-  const { viewed: recentlyViewed, track: trackViewed } = useRecentlyViewed();
-
-  // Debounce search
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => setDebouncedSearch(searchQuery), 150);
-    return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
-  }, [searchQuery]);
-
-  // Initial load
-  useEffect(() => {
-    try {
-      const cached = sessionStorage.getItem(PRODUCTS_CACHE_KEY);
-      if (cached) {
-        const parsed: Product[] = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setProducts(parsed);
-          setLoading(false);
-        }
-      }
-    } catch { /* best-effort */ }
-
-    apiClient.get('/crm-api/products/csrf/')
-      .then((res) => { if (res.data?.token) setCsrfToken(res.data.token); })
-      .catch(() => {});
-    fetchProducts();
-    fetchCart();
-  }, []);
-
-  const fetchProducts = async () => {
-    try {
-      let all: Product[] = [];
-      let next: string | null = '/crm-api/products/products/';
-      let firstPage = true;
-      while (next) {
-        const res: any = await apiClient.get(next);
-        all = [...all, ...normalizePaginatedResponse<Product>(res.data)];
-        next = res.data.next ? res.data.next.replace(/^https?:\/\/[^/]+/, '') : null;
-        const active = all.filter((p) => p.is_active && p.published);
-        setProducts(active);
-        if (firstPage) { setLoading(false); firstPage = false; }
-      }
-      try {
-        sessionStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(all.filter((p) => p.is_active && p.published)));
-      } catch { /* best-effort */ }
-    } catch {
-      setProducts((prev) => {
-        if (prev.length === 0) setError('Failed to load products. Please try again later.');
-        return prev;
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchCart = async () => {
-    try {
-      const res = await apiClient.get('/crm-api/products/cart/');
-      setCart(res.data);
-    } catch { /* non-fatal */ }
-  };
-
-  const csrfHeaders = useCallback(() => (
-    csrfToken ? { headers: { 'X-CSRFToken': csrfToken } } : {}
-  ), [csrfToken]);
-
-  // Cart operations
-  const addToCart = async (productId: number, quantity = 1) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/add/', { product_id: productId, quantity }, csrfHeaders());
-      setCart(res.data.cart);
-      const name = products.find((p) => p.id === productId)?.name || 'Item';
-      pushToast(`${name} added to cart`);
-    } catch (err: any) {
-      const msg = err?.response?.data?.error;
-      pushToast(typeof msg === 'string' ? msg : msg?.detail || 'Failed to add item to cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const updateCartItem = async (cartItemId: number, quantity: number) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/update/', { cart_item_id: cartItemId, quantity }, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to update cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const removeFromCart = async (cartItemId: number) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/remove/', { cart_item_id: cartItemId }, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to remove item', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const clearCart = async () => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/clear/', {}, csrfHeaders());
-      setCart(res.data.cart);
-      setClearConfirm(false);
-      pushToast('Cart cleared');
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to clear cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const applyCoupon = async (code: string) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/apply-coupon/', { code }, csrfHeaders());
-      setCart(res.data.cart);
-      pushToast(res.data.message || 'Coupon applied');
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Invalid coupon code', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const removeCoupon = async () => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/remove-coupon/', {}, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to remove coupon', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  // Derived data
-  const filteredProducts = products.filter((p) => {
-    if (selectedType !== 'all' && p.product_type !== selectedType) return false;
-    if (selectedCategory !== 'all' && (p.category?.name || '') !== selectedCategory) return false;
-    if (showAvailableOnly && p.stock_quantity === 0) return false;
-    if (debouncedSearch.trim()) {
-      const q = debouncedSearch.toLowerCase();
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.description || '').toLowerCase().includes(q) ||
-        (p.category?.name || '').toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-
-  // Counts per type for pill badges
-  const typeCounts: Record<string, number> = {
-    hardware: products.filter((p) => p.product_type === 'hardware').length,
-    service:  products.filter((p) => p.product_type === 'service').length,
-    software: products.filter((p) => p.product_type === 'software').length,
-    module:   products.filter((p) => p.product_type === 'module').length,
-  };
-
-  // Dynamic category list + counts
-  const categories = Array.from(
-    new Set(products.map((p) => p.category?.name).filter((n): n is string => Boolean(n)))
-  ).sort();
-  const categoryCounts: Record<string, number> = {};
-  categories.forEach((cat) => {
-    categoryCounts[cat] = products.filter((p) => p.category?.name === cat).length;
-  });
-
-  const cartItemCount = cart?.total_items ?? 0;
-
-  const handleQuickView = (product: Product) => {
-    trackViewed(product);
-    setQuickViewProduct(product);
-  };
+export default async function ShopHome() {
+  const [summaries, deals, ...rails] = await Promise.all([
+    getSections(),
+    getListingSafe({ on_sale: true, sort: 'featured', page_size: 12 }),
+    ...SECTIONS.map((s) => getListingSafe({ section: s.key, sort: 'featured', in_stock: true, page_size: 8 })),
+  ]);
+  const counts = new Map(summaries.map((s) => [s.key, s.count]));
 
   return (
-    <div className="min-h-screen bg-white">
-      <AnnouncementBar />
-      <ShopHeader
-        cartItemCount={cartItemCount}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onCartOpen={() => setShowCart(true)}
-        onAssistantToggle={() => setShowAssistant((v) => !v)}
-        showMobileMenu={showMobileMenu}
-        onMobileMenuToggle={() => setShowMobileMenu((v) => !v)}
-        showAssistant={showAssistant}
-        onNavFilter={({ search }) => {
-          setSearchQuery(search ?? '');
+    <div>
+      <section className="bg-gradient-to-br from-brand-50 via-white to-white">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:py-14 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">Solar · Appliances · Phones · More</p>
+            <h1 className="mt-3 text-3xl font-extrabold leading-tight tracking-tight text-ink sm:text-5xl">
+              Everything for your home, delivered across Zimbabwe
+            </h1>
+            <p className="mt-4 max-w-xl text-lg text-ink-muted">
+              Genuine products with warranty, honest prices in USD, and payment from your phone in seconds.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <ButtonLink href="/shop/solar" size="lg">
+                Shop solar
+              </ButtonLink>
+              <ButtonLink href="/shop/solar-calculator" size="lg" variant="secondary">
+                Size my solar system
+              </ButtonLink>
+            </div>
+          </div>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Departments">
+            {SECTIONS.map((s) => (
+              <li key={s.key}>
+                <Link
+                  href={`/shop/${s.key}`}
+                  className="group flex h-full flex-col rounded-2xl border border-line bg-white p-4 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+                >
+                  <span className="text-base font-bold text-ink group-hover:text-brand-700">{s.name}</span>
+                  <span className="mt-1 line-clamp-2 text-xs text-ink-muted">{s.tagline}</span>
+                  {counts.get(s.key) ? (
+                    <span className="mt-auto pt-3 text-xs font-medium text-ink-subtle">{counts.get(s.key)} {counts.get(s.key) === 1 ? 'product' : 'products'}</span>
+                  ) : null}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section aria-label="Why shop with us" className="border-y border-line bg-white">
+        <ul className="mx-auto grid max-w-7xl grid-cols-1 gap-4 px-4 py-5 sm:grid-cols-2 lg:grid-cols-4">
+          {TRUST.map((t) => (
+            <li key={t.title} className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-700">
+                <Icon name={t.icon} />
+              </span>
+              <span>
+                <strong className="block text-sm">{t.title}</strong>
+                <span className="text-sm text-ink-muted">{t.body}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <div className="mx-auto max-w-7xl px-4 py-6">
+        {deals && <ProductRail title="Deals" products={deals.results} href="/shop/search?on_sale=1" />}
+        {SECTIONS.map((s, i) => {
+          const data = rails[i];
+          return data ? <ProductRail key={s.key} title={`Popular in ${s.name}`} products={data.results} href={`/shop/${s.key}`} /> : null;
+        })}
+        <RecentlyViewed />
+
+        <section className="my-8 grid gap-6 rounded-3xl bg-ink p-6 text-white sm:p-10 lg:grid-cols-2 lg:items-center">
+          <div>
+            <h2 className="text-2xl font-extrabold">Not sure what you need?</h2>
+            <p className="mt-2 text-white/80">
+              Tell us what you want to power and we’ll recommend a solar system, or chat to our team about any product.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 lg:justify-end">
+            <ButtonLink href="/shop/solar-calculator" size="lg">
+              Use the solar calculator
+            </ButtonLink>
+            <ButtonLink href="/shop/track-order" size="lg" variant="secondary">
+              Track an order
+            </ButtonLink>
+          </div>
+        </section>
+      </div>
+
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: SHOP_NAME,
+          url: `${SITE_URL}/shop`,
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: { '@type': 'EntryPoint', urlTemplate: `${SITE_URL}/shop/search?q={search_term_string}` },
+            'query-input': 'required name=search_term_string',
+          },
         }}
       />
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <HeroCarousel
-          products={products}
-          whatsappNumber={whatsappNumber}
-          onAddToCart={addToCart}
-          onQuickView={handleQuickView}
-          cartLoading={cartLoading}
-        />
-
-        <div id="product-section">
-          <CategoryPills
-            selected={selectedType}
-            onSelect={(t) => { setSelectedType(t); setSelectedCategory('all'); }}
-            typeCounts={typeCounts}
-            showAvailableOnly={showAvailableOnly}
-            onAvailableToggle={setShowAvailableOnly}
-            categories={categories}
-            selectedCategory={selectedCategory}
-            onCategorySelect={(c) => { setSelectedCategory(c); setSelectedType('all'); }}
-            categoryCounts={categoryCounts}
-          />
-
-          <ProductGrid
-            products={filteredProducts}
-            loading={loading}
-            error={error}
-            selectedCategory={selectedType}
-            onAddToCart={addToCart}
-            onQuickView={handleQuickView}
-            cartLoading={cartLoading}
-            wishlistIds={wishlistIds}
-            onWishlistToggle={toggleWishlist}
-          />
-
-          {recentlyViewed.length > 0 && (
-            <RecentlyViewed
-              products={recentlyViewed}
-              onSelect={handleQuickView}
-            />
-          )}
-        </div>
-      </main>
-
-      <ShopFooter whatsappNumber={whatsappNumber} />
-
-      <ProductDetailModal
-        product={quickViewProduct}
-        whatsappNumber={whatsappNumber}
-        onClose={() => setQuickViewProduct(null)}
-        onAddToCart={addToCart}
-        cartLoading={cartLoading}
-        allProducts={products}
-        csrfToken={csrfToken}
-        onSelectProduct={handleQuickView}
-      />
-
-      <CartDrawer
-        open={showCart}
-        cart={cart}
-        cartLoading={cartLoading}
-        clearConfirm={clearConfirm}
-        onClose={() => setShowCart(false)}
-        onUpdateQty={updateCartItem}
-        onRemove={removeFromCart}
-        onClearRequest={() => setClearConfirm(true)}
-        onClearConfirm={clearCart}
-        onClearCancel={() => setClearConfirm(false)}
-        onCheckout={() => { setShowCart(false); router.push('/shop/checkout'); }}
-        onApplyCoupon={applyCoupon}
-        onRemoveCoupon={removeCoupon}
-      />
-
-      <AIAssistantFAB
-        whatsappNumber={whatsappNumber}
-        open={showAssistant}
-        onToggle={() => setShowAssistant((v) => !v)}
-      />
-
-      <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
     </div>
   );
 }
