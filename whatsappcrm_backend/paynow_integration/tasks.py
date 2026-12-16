@@ -191,8 +191,8 @@ def poll_paynow_transaction_status(self, payment_id: str):
                 payment.save(update_fields=['status', 'provider_response', 'updated_at'])
 
                 if payment.order:
-                    payment.order.payment_status = Order.PaymentStatus.PAID
-                    payment.order.save(update_fields=['payment_status'])
+                    from products_and_services.shop.reservations import mark_order_paid
+                    payment.order = mark_order_paid(payment.order)
                     logger.info(f"{log_prefix} Order {payment.order.order_number} marked as PAID via poll fallback.")
             elif paynow_status in ('cancelled', 'failed', 'disputed'):
                 payment.status = PaymentStatus.FAILED

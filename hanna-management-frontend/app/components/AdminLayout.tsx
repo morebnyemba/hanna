@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, ReactNode, useEffect } from 'react';
-import { FiHome, FiUsers, FiShield, FiGitMerge, FiSettings, FiLogOut, FiMenu, FiX, FiPackage, FiBox, FiList, FiArchive, FiBarChart2, FiTool, FiWifi, FiShoppingCart, FiAlertTriangle, FiTrello, FiDollarSign, FiDatabase, FiBell, FiTag, FiMessageCircle } from 'react-icons/fi';
+import { FiHome, FiUsers, FiShield, FiGitMerge, FiSettings, FiLogOut, FiMenu, FiX, FiPackage, FiBox, FiList, FiArchive, FiBarChart2, FiTool, FiWifi, FiShoppingCart, FiAlertTriangle, FiTrello, FiDollarSign, FiDatabase, FiBell, FiTag, FiMessageCircle, FiTruck, FiTrendingUp } from 'react-icons/fi';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/app/store/authStore';
@@ -118,6 +118,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             <SidebarLink href="/admin/product-categories" icon={FiList}>Categories</SidebarLink>
             <SidebarLink href="/admin/serialized-items" icon={FiArchive}>Serialized Items</SidebarLink>
             <SidebarLink href="/admin/coupons" icon={FiTag}>Coupons</SidebarLink>
+            <SidebarLink href="/admin/shop-delivery" icon={FiTruck}>Shop Delivery</SidebarLink>
+            <SidebarLink href="/admin/shop-funnel" icon={FiTrendingUp}>Shop Funnel</SidebarLink>
           </SidebarDropdown>
           
           {/* Service Management */}

@@ -153,3 +153,36 @@ def hide_products_in_meta_catalog(self, product_ids):
         logger.warning("Meta catalog hide failed for %d product(s): %s", len(products), exc)
         raise self.retry(exc=exc)
     return {'hidden': len(products)}
+
+
+@shared_task(name='products_and_services.release_expired_shop_reservations', queue='celery')
+def release_expired_shop_reservations():
+    """Cancel unpaid web-shop orders past their stock hold and return the stock."""
+    from .shop.reservations import release_expired_reservations
+    return release_expired_reservations()
+
+
+@shared_task(name='products_and_services.revalidate_shop_pages', queue='celery',
+             bind=True, max_retries=3, default_retry_delay=30)
+def revalidate_shop_pages(self, tags):
+    """Ask the Next.js storefront to drop cached pages for these tags."""
+    from .shop.revalidate import post_revalidation
+    try:
+        post_revalidation(tags)
+    except Exception as exc:  # network errors: retry, then give up quietly
+        raise self.retry(exc=exc)
+
+
+@shared_task(name='products_and_services.send_shop_purchase_event', queue='celery',
+             bind=True, max_retries=5, default_retry_delay=60)
+def send_shop_purchase_event(self, order_id):
+    """Server-side Meta Purchase event once a web-shop order is paid."""
+    from customer_data.models import Order
+    from .shop.conversions import send_purchase
+    order = Order.objects.filter(pk=order_id).first()
+    if order is None:
+        return False
+    try:
+        return send_purchase(order)
+    except Exception as exc:
+        raise self.retry(exc=exc)

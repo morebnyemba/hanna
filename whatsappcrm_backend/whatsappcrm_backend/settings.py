@@ -238,6 +238,10 @@ REST_FRAMEWORK = {
         # Limits abuse of the unauthenticated Paynow payment-initiation endpoint
         # (each call triggers a real USSD/mobile-money push to a phone number).
         'payment_initiation': '10/hour',
+        # Online shop (per client IP)
+        'shop_checkout': os.getenv('SHOP_CHECKOUT_RATE', '30/hour'),
+        'shop_order_status': os.getenv('SHOP_ORDER_STATUS_RATE', '1200/hour'),
+        'shop_search': os.getenv('SHOP_SEARCH_RATE', '3000/hour'),
     },
 }
 
@@ -487,6 +491,11 @@ CELERY_BEAT_SCHEDULE = {
         # Runs every hour at the top of the hour.
         'schedule': crontab(minute=0, hour='*'),
     },
+    'release-expired-shop-reservations': {
+        'task': 'products_and_services.release_expired_shop_reservations',
+        # Unpaid web-shop orders give their stock back once the hold expires.
+        'schedule': crontab(minute='*/5'),
+    },
     'cleanup-idle-conversations': {
         'task': 'flows.cleanup_idle_conversations_task',
         # Runs every 5 minutes to check for idle sessions.
@@ -652,6 +661,43 @@ SITE_URL = os.getenv('SITE_URL', f'https://{BACKEND_DOMAIN_FOR_CSP}')
 # falls back to https://hanna.co.zw/shop/appliances when a section has nothing
 # in the WhatsApp catalogue yet).
 SHOP_PUBLIC_URL = os.getenv('SHOP_PUBLIC_URL', 'https://hanna.co.zw/shop')
+# Minutes an unpaid web-shop order holds its stock before it is cancelled.
+SHOP_STOCK_HOLD_MINUTES = int(os.getenv('SHOP_STOCK_HOLD_MINUTES', '30'))
+# Public base URL for product images in storefront API responses. The Next.js
+# server may call the API on an internal hostname, so never derive it from the request.
+SHOP_MEDIA_BASE_URL = os.getenv('SHOP_MEDIA_BASE_URL', f"https://{os.getenv('BACKEND_DOMAIN_FOR_CSP', 'backend.hanna.co.zw')}")
+# 'shop' cache: Redis (db 2) by default; set SHOP_CACHE_URL=locmem to keep it in-process.
+SHOP_CACHE_URL = os.getenv(
+    'SHOP_CACHE_URL',
+    f'redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/2' if REDIS_PASSWORD else f'redis://{REDIS_HOST}:{REDIS_PORT}/2',
+)
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'shop': (
+        {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'shop'}
+        if SHOP_CACHE_URL == 'locmem' else
+        {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': SHOP_CACHE_URL,
+            'TIMEOUT': 300,
+            'KEY_PREFIX': 'hanna',
+            # Fail fast: a slow cache must never make the shop slow.
+            'OPTIONS': {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5},
+        }
+    ),
+}
+# On-demand revalidation of the Next.js storefront when products change.
+# Leave the URL blank to rely on time-based revalidation only.
+SHOP_REVALIDATE_URL = os.getenv('SHOP_REVALIDATE_URL', '')  # e.g. https://hanna.co.zw/api/revalidate
+SHOP_REVALIDATE_SECRET = os.getenv('SHOP_REVALIDATE_SECRET', '')
+# Shared key the Next.js server sends (X-Shop-Server-Key) so server rendering isn't IP-throttled.
+SHOP_SERVER_KEY = os.getenv('SHOP_SERVER_KEY', '')
+# Cache for public shop listings (seconds). Fails open if the cache is down.
+SHOP_LISTING_CACHE_SECONDS = int(os.getenv('SHOP_LISTING_CACHE_SECONDS', '120'))
+# Meta Conversions API (server-side purchase events). Both blank = disabled.
+META_PIXEL_ID = os.getenv('META_PIXEL_ID', '')
+META_CAPI_ACCESS_TOKEN = os.getenv('META_CAPI_ACCESS_TOKEN', '')
+META_CAPI_TEST_EVENT_CODE = os.getenv('META_CAPI_TEST_EVENT_CODE', '')
 
 # Meta App ID, needed only to upload a WhatsApp profile photo (Resumable Upload
 # API). Optional: if unset, it is looked up from the access token via GET /app.

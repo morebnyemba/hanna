@@ -636,3 +636,20 @@ class SolarPackageProductAdmin(admin.ModelAdmin):
             'fields': ('solar_package', 'product', 'quantity')
         }),
     )
+
+
+from .models import DeliveryZone, PickupLocation  # noqa: E402
+
+
+@admin.register(DeliveryZone)
+class DeliveryZoneAdmin(admin.ModelAdmin):
+    list_display = ('name', 'fee', 'free_over', 'estimated_days', 'is_active', 'sort_order')
+    list_editable = ('fee', 'is_active', 'sort_order')
+    search_fields = ('name', 'description')
+
+
+@admin.register(PickupLocation)
+class PickupLocationAdmin(admin.ModelAdmin):
+    list_display = ('name', 'address', 'opening_hours', 'is_active', 'sort_order')
+    list_editable = ('is_active', 'sort_order')
+    search_fields = ('name', 'address')

@@ -118,11 +118,12 @@ export default function ShopPage() {
           throw new Error(checkoutRes.data?.error || 'Failed to create order from cart');
         }
 
-        const { order_number, amount, currency } = checkoutRes.data;
+        const { order_number, order_token, amount, currency } = checkoutRes.data;
         const normalizedPhone = (deliveryDetails.phone || '').replace(/\s+/g, '').replace(/^0/, '263');
 
         const paynowRes = await apiClient.post('/crm-api/paynow/initiate-payment/', {
           order_number,
+          order_token,
           phone_number: normalizedPhone,
           email: deliveryDetails.email,
           amount: String(amount),

@@ -163,7 +163,7 @@ Please send me a quote!`
   return (
     <div className="min-h-screen bg-gradient-to-br from-white via-orange-50/30 to-sky-50/30">
       {/* Header */}
-      <div className="bg-white border-b border-orange-100 sticky top-0 z-40 shadow-sm">
+      <div className="bg-white border-b border-orange-100">
         <div className="max-w-3xl mx-auto px-4 py-4 flex items-center gap-4">
           <Link href="/shop/solar" className="flex items-center gap-2 text-orange-600 hover:text-orange-800 font-semibold text-sm transition">
             <FiArrowLeft className="w-4 h-4" />

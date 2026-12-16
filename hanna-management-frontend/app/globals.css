@@ -144,3 +144,64 @@
 .shop-modal-enter { animation: shop-pop 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
 .shop-fade-up { animation: shop-fade-up 0.3s ease-out both; }
 .shop-toast-enter { animation: shop-fade-up 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+
+/* ---------------------------------------------------------------------------
+ * Storefront design tokens (app/shop). One brand colour with a full scale,
+ * semantic colours for stock and sale states, and a system font stack (no
+ * web-font download: faster first paint on mobile data).
+ * Change the brand here and the whole shop follows.
+ * ------------------------------------------------------------------------- */
+@theme {
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+  --color-brand-950: #1e1b4b;
+  --color-ink: #0f172a;
+  --color-ink-muted: #475569;
+  --color-ink-subtle: #64748b;
+  --color-line: #e2e8f0;
+  --color-surface: #f8fafc;
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
+  --color-sale: #be123c;
+  --color-whatsapp: #128c3e;
+  --font-shop: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+
+.shop-root {
+  font-family: var(--font-shop);
+  color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shop-root :focus-visible {
+  outline: 3px solid var(--color-brand-500);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.shop-scroll-x {
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+.shop-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-root *,
+  .shop-root *::before,
+  .shop-root *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

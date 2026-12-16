@@ -1,350 +1,311 @@
-'use client';
+import Image from 'next/image';
+import Link from 'next/link';
+import { JsonLd } from './_catalog/JsonLd';
+import { ProductGrid, ProductRail } from './_catalog/ProductCard';
+import { KitCard } from './_home/KitCard';
+import { SHOP_NAME, SITE_URL } from './_lib/format';
+import { SECTIONS } from './_lib/sections';
+import { getHome, getListingSafe, getSections } from './_lib/server';
+import type { ProductCardData } from './_lib/types';
+import { RecentlyViewed } from './_product/RecentlyViewed';
+import { ButtonLink } from './_ui/Button';
+import { Icon } from './_ui/Icon';
+import { Stars } from './_ui/Stars';
+import { cn } from '@/lib/utils';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useRouter } from 'next/navigation';
-import apiClient from '@/app/lib/apiClient';
-import { normalizePaginatedResponse } from '@/app/lib/apiUtils';
+/** A rail with fewer cards than this looks empty; those products go into one shared grid instead. */
+const MIN_RAIL = 4;
 
-import ShopHeader from './_components/ShopHeader';
-import HeroCarousel from './_components/HeroCarousel';
-import CategoryPills, { type ProductTypeFilter } from './_components/CategoryPills';
-import ProductGrid from './_components/ProductGrid';
-import ProductDetailModal from './_components/ProductDetailModal';
-import CartDrawer, { type Cart } from './_components/CartDrawer';
-import AIAssistantFAB from './_components/AIAssistantFAB';
-import ShopFooter from './_components/ShopFooter';
-import ToastStack, { type ToastData } from './_components/ToastStack';
-import AnnouncementBar from './_components/AnnouncementBar';
-import RecentlyViewed from './_components/RecentlyViewed';
-import { useWishlist } from './_hooks/useWishlist';
-import { useRecentlyViewed } from './_hooks/useRecentlyViewed';
-import type { Product } from './_components/ProductCard';
+const TRUST = [
+  { icon: 'truck', title: 'Nationwide delivery', body: 'Or collect free in store' },
+  { icon: 'shield', title: 'Warranty on everything', body: 'Genuine, registered products' },
+  { icon: 'lock', title: 'Pay from your phone', body: 'EcoCash · InnBucks · O’mari' },
+  { icon: 'wrench', title: 'Expert installation', body: 'Solar & Starlink, done right' },
+];
 
-const PRODUCTS_CACHE_KEY = 'hanna_shop_products_v1';
+export default async function ShopHome() {
+  const [summaries, home, deals, ...rails] = await Promise.all([
+    getSections(),
+    getHome(),
+    getListingSafe({ on_sale: true, sort: 'featured', page_size: 8 }),
+    ...SECTIONS.map((s) => getListingSafe({ section: s.key, sort: 'featured', in_stock: true, page_size: 8 })),
+  ]);
+  const counts = new Map(summaries.map((s) => [s.key, s.count]));
+  const totalProducts = summaries.reduce((n, s) => n + s.count, 0);
+  const { reviews } = home;
+  const showRating = reviews.average !== null && reviews.count >= 5;
 
-export default function PublicShopPage() {
-  const router = useRouter();
-
-  // Products
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  // Filters
-  const [selectedType, setSelectedType] = useState<ProductTypeFilter>('all');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [showAvailableOnly, setShowAvailableOnly] = useState<boolean>(false);
-
-  // Cart
-  const [cart, setCart] = useState<Cart | null>(null);
-  const [cartLoading, setCartLoading] = useState(false);
-  const [showCart, setShowCart] = useState(false);
-  const [clearConfirm, setClearConfirm] = useState(false);
-
-  // UI
-  const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [showAssistant, setShowAssistant] = useState(false);
-  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
-
-  // CSRF
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
-
-  // Toasts
-  const [toasts, setToasts] = useState<ToastData[]>([]);
-  const toastId = useRef(0);
-  const pushToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
-    const id = ++toastId.current;
-    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3000);
-  }, []);
-
-  const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '';
-  const { ids: wishlistIdArray, toggle: toggleWishlist } = useWishlist();
-  const wishlistIds = new Set(wishlistIdArray);
-  const { viewed: recentlyViewed, track: trackViewed } = useRecentlyViewed();
-
-  // Debounce search
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => setDebouncedSearch(searchQuery), 150);
-    return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
-  }, [searchQuery]);
-
-  // Initial load
-  useEffect(() => {
-    try {
-      const cached = sessionStorage.getItem(PRODUCTS_CACHE_KEY);
-      if (cached) {
-        const parsed: Product[] = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setProducts(parsed);
-          setLoading(false);
-        }
-      }
-    } catch { /* best-effort */ }
-
-    apiClient.get('/crm-api/products/csrf/')
-      .then((res) => { if (res.data?.token) setCsrfToken(res.data.token); })
-      .catch(() => {});
-    fetchProducts();
-    fetchCart();
-  }, []);
-
-  const fetchProducts = async () => {
-    try {
-      let all: Product[] = [];
-      let next: string | null = '/crm-api/products/products/';
-      let firstPage = true;
-      while (next) {
-        const res: any = await apiClient.get(next);
-        all = [...all, ...normalizePaginatedResponse<Product>(res.data)];
-        next = res.data.next ? res.data.next.replace(/^https?:\/\/[^/]+/, '') : null;
-        const active = all.filter((p) => p.is_active && p.published);
-        setProducts(active);
-        if (firstPage) { setLoading(false); firstPage = false; }
-      }
-      try {
-        sessionStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(all.filter((p) => p.is_active && p.published)));
-      } catch { /* best-effort */ }
-    } catch {
-      setProducts((prev) => {
-        if (prev.length === 0) setError('Failed to load products. Please try again later.');
-        return prev;
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchCart = async () => {
-    try {
-      const res = await apiClient.get('/crm-api/products/cart/');
-      setCart(res.data);
-    } catch { /* non-fatal */ }
-  };
-
-  const csrfHeaders = useCallback(() => (
-    csrfToken ? { headers: { 'X-CSRFToken': csrfToken } } : {}
-  ), [csrfToken]);
-
-  // Cart operations
-  const addToCart = async (productId: number, quantity = 1) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/add/', { product_id: productId, quantity }, csrfHeaders());
-      setCart(res.data.cart);
-      const name = products.find((p) => p.id === productId)?.name || 'Item';
-      pushToast(`${name} added to cart`);
-    } catch (err: any) {
-      const msg = err?.response?.data?.error;
-      pushToast(typeof msg === 'string' ? msg : msg?.detail || 'Failed to add item to cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const updateCartItem = async (cartItemId: number, quantity: number) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/update/', { cart_item_id: cartItemId, quantity }, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to update cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const removeFromCart = async (cartItemId: number) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/remove/', { cart_item_id: cartItemId }, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to remove item', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const clearCart = async () => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/clear/', {}, csrfHeaders());
-      setCart(res.data.cart);
-      setClearConfirm(false);
-      pushToast('Cart cleared');
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to clear cart', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const applyCoupon = async (code: string) => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/apply-coupon/', { code }, csrfHeaders());
-      setCart(res.data.cart);
-      pushToast(res.data.message || 'Coupon applied');
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Invalid coupon code', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  const removeCoupon = async () => {
-    setCartLoading(true);
-    try {
-      const res = await apiClient.post('/crm-api/products/cart/remove-coupon/', {}, csrfHeaders());
-      setCart(res.data.cart);
-    } catch (err: any) {
-      pushToast(err?.response?.data?.error || 'Failed to remove coupon', 'error');
-    } finally {
-      setCartLoading(false);
-    }
-  };
-
-  // Derived data
-  const filteredProducts = products.filter((p) => {
-    if (selectedType !== 'all' && p.product_type !== selectedType) return false;
-    if (selectedCategory !== 'all' && (p.category?.name || '') !== selectedCategory) return false;
-    if (showAvailableOnly && p.stock_quantity === 0) return false;
-    if (debouncedSearch.trim()) {
-      const q = debouncedSearch.toLowerCase();
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.description || '').toLowerCase().includes(q) ||
-        (p.category?.name || '').toLowerCase().includes(q)
-      );
-    }
-    return true;
+  // Full rails for well-stocked departments; everything else shares one grid.
+  const fullRails: { key: string; name: string; products: ProductCardData[] }[] = [];
+  const leftovers: ProductCardData[] = [];
+  const dealProducts = deals?.results || [];
+  const dealsRail = dealProducts.length >= MIN_RAIL;
+  if (!dealsRail) leftovers.push(...dealProducts);
+  const seen = new Set(dealProducts.map((p) => p.id));
+  SECTIONS.forEach((s, i) => {
+    const products = (rails[i]?.results || []).filter((p) => !seen.has(p.id));
+    products.forEach((p) => seen.add(p.id));
+    if (products.length >= MIN_RAIL) fullRails.push({ key: s.key, name: s.name, products });
+    else leftovers.push(...products);
   });
-
-  // Counts per type for pill badges
-  const typeCounts: Record<string, number> = {
-    hardware: products.filter((p) => p.product_type === 'hardware').length,
-    service:  products.filter((p) => p.product_type === 'service').length,
-    software: products.filter((p) => p.product_type === 'software').length,
-    module:   products.filter((p) => p.product_type === 'module').length,
-  };
-
-  // Dynamic category list + counts
-  const categories = Array.from(
-    new Set(products.map((p) => p.category?.name).filter((n): n is string => Boolean(n)))
-  ).sort();
-  const categoryCounts: Record<string, number> = {};
-  categories.forEach((cat) => {
-    categoryCounts[cat] = products.filter((p) => p.category?.name === cat).length;
-  });
-
-  const cartItemCount = cart?.total_items ?? 0;
-
-  const handleQuickView = (product: Product) => {
-    trackViewed(product);
-    setQuickViewProduct(product);
-  };
+  const heroTiles = SECTIONS.filter((s) => (counts.get(s.key) ?? 1) > 0).slice(0, 3);
 
   return (
-    <div className="min-h-screen bg-white">
-      <AnnouncementBar />
-      <ShopHeader
-        cartItemCount={cartItemCount}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onCartOpen={() => setShowCart(true)}
-        onAssistantToggle={() => setShowAssistant((v) => !v)}
-        showMobileMenu={showMobileMenu}
-        onMobileMenuToggle={() => setShowMobileMenu((v) => !v)}
-        showAssistant={showAssistant}
-        onNavFilter={({ search }) => {
-          setSearchQuery(search ?? '');
+    <div>
+      {/* Hero */}
+      <section className="relative overflow-hidden bg-brand-950 text-white">
+        <Image src="/shop/stock/hero.jpg" alt="" fill priority sizes="100vw" className="object-cover object-center opacity-40" />
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-brand-950 via-brand-950/85 to-brand-950/30" />
+        <div aria-hidden className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-500/40 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-40 right-0 h-[28rem] w-[28rem] rounded-full bg-amber-400/20 blur-3xl" />
+        <div className="relative mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:py-16 lg:grid-cols-[1.1fr_1fr] lg:items-center">
+          <div>
+            <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-brand-100 ring-1 ring-white/15">
+              <Icon name="sparkle" className="h-3.5 w-3.5 text-amber-300" /> Solar · Appliances · Phones · Starlink
+            </p>
+            <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight sm:text-6xl">
+              Power your home.
+              <br />
+              <span className="bg-gradient-to-r from-amber-300 via-orange-300 to-rose-300 bg-clip-text text-transparent">Upgrade your life.</span>
+            </h1>
+            <p className="mt-5 max-w-xl text-lg text-brand-100/90">
+              Genuine solar systems, appliances and phones with warranty, delivered anywhere in Zimbabwe. Pay in seconds from your phone.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <ButtonLink href="/shop/solar" size="lg" className="bg-amber-400 text-ink hover:bg-amber-300 active:bg-amber-500">
+                Shop solar <Icon name="arrowRight" className="h-4 w-4" />
+              </ButtonLink>
+              <ButtonLink href="/shop/solar-calculator" size="lg" variant="ghost" className="text-white ring-1 ring-white/30 hover:bg-white/10">
+                Size my system
+              </ButtonLink>
+            </div>
+            <dl className="mt-8 flex flex-wrap gap-x-8 gap-y-3 text-sm">
+              {showRating && (
+                <div>
+                  <dt className="sr-only">Customer rating</dt>
+                  <dd className="flex items-center gap-2">
+                    <span className="text-2xl font-extrabold">{reviews.average}</span>
+                    <span className="text-brand-100/80">
+                      <Stars rating={reviews.average!} /> from {reviews.count} reviews
+                    </span>
+                  </dd>
+                </div>
+              )}
+              {totalProducts > 0 && (
+                <div>
+                  <dt className="sr-only">Range</dt>
+                  <dd>
+                    <span className="text-2xl font-extrabold">{totalProducts}</span> <span className="text-brand-100/80">products to choose from</span>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </div>
+
+          <ul className="hidden grid-cols-2 gap-3 sm:grid sm:gap-4" aria-label="Featured departments">
+            {heroTiles.map((s, i) => (
+              <li key={s.key} className={cn(i === 0 && 'row-span-2')}>
+                <Link
+                  href={`/shop/${s.key}`}
+                  className={cn(
+                    'group relative flex h-full min-h-44 flex-col justify-end overflow-hidden rounded-3xl p-4 shadow-2xl ring-1 ring-white/15 transition hover:-translate-y-1',
+                    i === 0 && 'min-h-[22rem]',
+                  )}
+                >
+                  <Image
+                    src={s.photo}
+                    alt=""
+                    fill
+                    priority={i === 0}
+                    sizes="(min-width: 1024px) 300px, 45vw"
+                    className="object-cover transition-transform duration-700 group-hover:scale-105"
+                  />
+                  <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                  <span className="relative">
+                    <span className="block text-lg font-extrabold text-white">{s.name}</span>
+                    <span className="flex items-center gap-1 text-xs font-semibold text-white/85">
+                      {s.tagline} <Icon name="arrowRight" className="h-3 w-3 transition-transform group-hover:translate-x-1" />
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      {/* Trust */}
+      <section aria-label="Why shop with us" className="border-b border-line bg-white">
+        <ul className="mx-auto grid max-w-7xl grid-cols-2 gap-4 px-4 py-5 lg:grid-cols-4">
+          {TRUST.map((t) => (
+            <li key={t.title} className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700">
+                <Icon name={t.icon} />
+              </span>
+              <span>
+                <strong className="block text-sm">{t.title}</strong>
+                <span className="text-xs text-ink-muted sm:text-sm">{t.body}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <div className="mx-auto max-w-7xl px-4">
+        {/* Departments */}
+        <section className="py-10" aria-labelledby="dept-heading">
+          <h2 id="dept-heading" className="text-2xl font-extrabold tracking-tight">
+            Shop by department
+          </h2>
+          <ul className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {SECTIONS.map((s) => {
+              const n = counts.get(s.key);
+              return (
+                <li key={s.key}>
+                  <Link href={`/shop/${s.key}`} className="group relative flex aspect-[4/5] flex-col justify-end overflow-hidden rounded-2xl p-3 transition hover:shadow-lg sm:aspect-[3/4]">
+                    <Image src={s.photo} alt="" fill sizes="(min-width: 640px) 200px, 33vw" className="object-cover transition-transform duration-500 group-hover:scale-110" />
+                    <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
+                    <span className="relative text-white">
+                      <span className="block text-sm font-extrabold sm:text-base">{s.name}</span>
+                      {n ? <span className="text-xs text-white/80">{n} {n === 1 ? 'item' : 'items'}</span> : null}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* Solar kits */}
+        {home.kits.length > 0 && (
+          <section className="-mx-4 bg-gradient-to-b from-amber-50 to-white px-4 py-10 sm:mx-0 sm:rounded-3xl sm:px-8" aria-labelledby="kits-heading">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold uppercase tracking-wider text-amber-700">Complete solar systems</p>
+                <h2 id="kits-heading" className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                  Ready-to-install solar kits
+                </h2>
+                <p className="mt-1 max-w-2xl text-ink-muted">Inverter, panels and batteries that work together, at one bundle price.</p>
+              </div>
+              <ButtonLink href="/shop/solar-calculator" variant="secondary">
+                Find my kit size
+              </ButtonLink>
+            </div>
+            <ul className="shop-scroll-x -mx-4 mt-6 flex gap-4 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-0 lg:grid-cols-3">
+              {home.kits.map((k) => (
+                <li key={k.id} className="w-[85%] shrink-0 md:w-auto">
+                  <KitCard kit={k} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {dealsRail && (
+          <div className="pt-6">
+            <ProductRail title="Deals of the week" products={dealProducts} href="/shop/search?on_sale=1" />
+          </div>
+        )}
+
+        {fullRails.map((r) => (
+          <ProductRail key={r.key} title={`Popular in ${r.name}`} products={r.products} href={`/shop/${r.key}`} />
+        ))}
+
+        {leftovers.length > 0 && (
+          <section className="py-6" aria-labelledby="more-heading">
+            <h2 id="more-heading" className="mb-3 text-xl font-bold">
+              {fullRails.length ? 'More to explore' : 'Featured products'}
+            </h2>
+            {/* Whole rows only (4 per row on desktop, 2 on mobile) so the grid never ends ragged. */}
+            <ProductGrid products={leftovers.slice(0, leftovers.length >= 4 ? Math.min(12, leftovers.length - (leftovers.length % 4)) : leftovers.length)} />
+          </section>
+        )}
+
+        {/* Reviews (real, approved only) */}
+        {reviews.highlights.length >= 2 && (
+          <section className="py-10" aria-labelledby="reviews-heading">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h2 id="reviews-heading" className="text-2xl font-extrabold tracking-tight">
+                What customers say
+              </h2>
+              {reviews.average !== null && (
+                <p className="flex items-center gap-2 text-sm text-ink-muted">
+                  <Stars rating={reviews.average} /> {reviews.average} average · {reviews.count} reviews
+                </p>
+              )}
+            </div>
+            <ul className="mt-5 grid gap-4 md:grid-cols-3">
+              {reviews.highlights.slice(0, 3).map((r, i) => (
+                <li key={i} className="flex flex-col rounded-2xl border border-line bg-white p-5">
+                  <Stars rating={r.rating} />
+                  <blockquote className="mt-3 flex-1 text-ink">“{r.comment}”</blockquote>
+                  <p className="mt-4 text-sm">
+                    <strong>{r.name}</strong>
+                    {r.verified && <span className="ml-2 rounded bg-green-50 px-1.5 py-0.5 text-xs font-semibold text-success">Verified buyer</span>}
+                  </p>
+                  <Link href={`/shop/p/${r.product_slug}`} className="text-sm text-brand-700 hover:underline">
+                    {r.product_name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Brands */}
+        {home.brands.length >= 4 && (
+          <section className="py-6" aria-labelledby="brands-heading">
+            <h2 id="brands-heading" className="text-xl font-bold">
+              Top brands
+            </h2>
+            <ul className="mt-4 flex flex-wrap gap-2">
+              {home.brands.map((b) => (
+                <li key={b.name}>
+                  <Link
+                    href={`/shop/search?brand=${encodeURIComponent(b.name)}`}
+                    className="inline-flex h-11 items-center rounded-xl border border-line bg-white px-4 text-sm font-bold tracking-wide hover:border-brand-300 hover:text-brand-700"
+                  >
+                    {b.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <RecentlyViewed />
+
+        <section className="relative my-10 grid gap-6 overflow-hidden rounded-3xl bg-brand-950 p-6 text-white sm:p-10 lg:grid-cols-2 lg:items-center">
+          <Image src="/shop/stock/solar-field.jpg" alt="" fill sizes="(min-width: 1280px) 1240px, 100vw" className="object-cover opacity-50" />
+          <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-brand-950 via-brand-950/80 to-brand-900/30" />
+          <div className="relative">
+            <h2 className="text-2xl font-extrabold sm:text-3xl">Not sure what you need?</h2>
+            <p className="mt-2 text-brand-100">Tell us what you want to power and our team will recommend the right system.</p>
+          </div>
+          <div className="relative flex flex-wrap gap-3 lg:justify-end">
+            <ButtonLink href="/shop/solar-calculator" size="lg" className="bg-white text-brand-800 hover:bg-brand-50">
+              Use the solar calculator
+            </ButtonLink>
+            <ButtonLink href="/shop/track-order" size="lg" variant="ghost" className="text-white ring-1 ring-white/30 hover:bg-white/10">
+              Track an order
+            </ButtonLink>
+          </div>
+        </section>
+      </div>
+
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: SHOP_NAME,
+          url: `${SITE_URL}/shop`,
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: { '@type': 'EntryPoint', urlTemplate: `${SITE_URL}/shop/search?q={search_term_string}` },
+            'query-input': 'required name=search_term_string',
+          },
         }}
       />
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <HeroCarousel
-          products={products}
-          whatsappNumber={whatsappNumber}
-          onAddToCart={addToCart}
-          onQuickView={handleQuickView}
-          cartLoading={cartLoading}
-        />
-
-        <div id="product-section">
-          <CategoryPills
-            selected={selectedType}
-            onSelect={(t) => { setSelectedType(t); setSelectedCategory('all'); }}
-            typeCounts={typeCounts}
-            showAvailableOnly={showAvailableOnly}
-            onAvailableToggle={setShowAvailableOnly}
-            categories={categories}
-            selectedCategory={selectedCategory}
-            onCategorySelect={(c) => { setSelectedCategory(c); setSelectedType('all'); }}
-            categoryCounts={categoryCounts}
-          />
-
-          <ProductGrid
-            products={filteredProducts}
-            loading={loading}
-            error={error}
-            selectedCategory={selectedType}
-            onAddToCart={addToCart}
-            onQuickView={handleQuickView}
-            cartLoading={cartLoading}
-            wishlistIds={wishlistIds}
-            onWishlistToggle={toggleWishlist}
-          />
-
-          {recentlyViewed.length > 0 && (
-            <RecentlyViewed
-              products={recentlyViewed}
-              onSelect={handleQuickView}
-            />
-          )}
-        </div>
-      </main>
-
-      <ShopFooter whatsappNumber={whatsappNumber} />
-
-      <ProductDetailModal
-        product={quickViewProduct}
-        whatsappNumber={whatsappNumber}
-        onClose={() => setQuickViewProduct(null)}
-        onAddToCart={addToCart}
-        cartLoading={cartLoading}
-        allProducts={products}
-        csrfToken={csrfToken}
-        onSelectProduct={handleQuickView}
-      />
-
-      <CartDrawer
-        open={showCart}
-        cart={cart}
-        cartLoading={cartLoading}
-        clearConfirm={clearConfirm}
-        onClose={() => setShowCart(false)}
-        onUpdateQty={updateCartItem}
-        onRemove={removeFromCart}
-        onClearRequest={() => setClearConfirm(true)}
-        onClearConfirm={clearCart}
-        onClearCancel={() => setClearConfirm(false)}
-        onCheckout={() => { setShowCart(false); router.push('/shop/checkout'); }}
-        onApplyCoupon={applyCoupon}
-        onRemoveCoupon={removeCoupon}
-      />
-
-      <AIAssistantFAB
-        whatsappNumber={whatsappNumber}
-        open={showAssistant}
-        onToggle={() => setShowAssistant((v) => !v)}
-      />
-
-      <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
     </div>
   );
 }

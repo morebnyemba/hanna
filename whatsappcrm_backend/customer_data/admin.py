@@ -93,8 +93,8 @@ class OrderItemInline(admin.TabularInline):
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
     list_display = ('order_number', 'name', 'customer', 'stage', 'payment_status', 'amount', 'currency', 'assigned_agent', 'created_at')
-    list_filter = ('stage', 'payment_status', 'assigned_agent', 'currency', 'created_at')
-    search_fields = ('order_number', 'name', 'customer__first_name', 'customer__last_name', 'customer__company')
+    list_filter = ('stage', 'payment_status', 'sales_channel', 'delivery_method', 'assigned_agent', 'currency', 'created_at')
+    search_fields = ('order_number', 'name', 'customer__first_name', 'customer__last_name', 'customer__company', 'contact_phone', 'contact_name')
     autocomplete_fields = ['customer', 'assigned_agent']
     list_editable = ('stage', 'payment_status',)
     readonly_fields = ()
@@ -103,6 +103,17 @@ class OrderAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {'fields': ('order_number', 'name', 'customer', 'assigned_agent')}),
         ('Deal Details', {'fields': ('stage', 'payment_status', ('amount', 'currency'), 'expected_close_date')}),
+        ('Online Shop', {
+            'classes': ('collapse',),
+            'fields': (
+                'sales_channel', 'attention_reason',
+                ('contact_name', 'contact_phone', 'contact_email'),
+                'delivery_method', ('delivery_zone', 'pickup_location'),
+                'delivery_address', 'delivery_city', 'preferred_delivery_time', 'delivery_notes',
+                ('subtotal_amount', 'discount_amount', 'delivery_fee'),
+                ('reservation_expires_at', 'stock_released_at'),
+            ),
+        }),
         ('Notes', {'fields': ('notes',)}),
     )
     list_select_related = ('customer', 'assigned_agent')
