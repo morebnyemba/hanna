@@ -799,6 +799,129 @@ def send_catalog_message(contact: Contact, context: Dict[str, Any], params: Dict
     return actions_to_perform
 
 
+# WhatsApp multi-product (product_list) message limits.
+MPM_MAX_ITEMS = 30
+MPM_MAX_SECTIONS = 10
+MPM_SECTION_TITLE_MAX = 24
+
+
+def _shop_url(section_key: str = '') -> str:
+    base = getattr(settings, 'SHOP_PUBLIC_URL', 'https://hanna.co.zw/shop').rstrip('/')
+    return f"{base}/{section_key}" if section_key else base
+
+
+def build_section_product_list_payload(section_key: str, catalog_id: str):
+    """
+    Build an interactive `product_list` payload for one shop section, or
+    return None when the section has no products in the WhatsApp catalogue.
+
+    Only products that are active, published, have a SKU (the catalogue's
+    retailer_id) and have been synced to Meta are included: a single unknown
+    retailer_id makes Meta reject the whole message. Featured and in-stock
+    products come first; items are grouped into sections by sub-category.
+    """
+    from products_and_services.sections import SHOP_SECTIONS, category_ids_for_sections
+
+    spec = SHOP_SECTIONS.get(section_key)
+    if spec is None or not catalog_id:
+        return None
+
+    candidates = list(
+        Product.objects.filter(
+            category_id__in=category_ids_for_sections([section_key]),
+            is_active=True, published=True,
+        )
+        .exclude(sku__isnull=True).exclude(sku='')
+        .exclude(whatsapp_catalog_id__isnull=True).exclude(whatsapp_catalog_id='')
+        .select_related('category')
+        .order_by('-featured', F('stock_quantity').desc(nulls_last=True), 'name')
+    )
+    total = len(candidates)
+    if total == 0:
+        return None
+    # Out-of-stock items only if nothing in stock fills the slots.
+    in_stock = [p for p in candidates if (p.stock_quantity or 0) > 0]
+    out_of_stock = [p for p in candidates if (p.stock_quantity or 0) <= 0]
+    chosen = (in_stock + out_of_stock)[:MPM_MAX_ITEMS]
+
+    groups: Dict[str, List[str]] = {}
+    for product in chosen:
+        title = (product.category.name if product.category else spec['name'])[:MPM_SECTION_TITLE_MAX]
+        groups.setdefault(title, []).append(product.sku)
+    if len(groups) > MPM_MAX_SECTIONS:
+        keep = list(groups.items())[:MPM_MAX_SECTIONS - 1]
+        rest = [sku for _, skus in list(groups.items())[MPM_MAX_SECTIONS - 1:] for sku in skus]
+        groups = dict(keep)
+        groups['More'] = groups.get('More', []) + rest
+
+    body = f"Here are our top {spec['name'].lower()} picks. Tap a product for details and add it to your cart."
+    if total > len(chosen):
+        body += f"\n\nShowing {len(chosen)} of {total}. See them all: {_shop_url(section_key)}"
+
+    return {
+        "type": "product_list",
+        "header": {"type": "text", "text": f"{spec['name']} — Pfungwa"[:60]},
+        "body": {"text": body},
+        "footer": {"text": "Type 'menu' for the main menu"},
+        "action": {
+            "catalog_id": catalog_id,
+            "sections": [
+                {"title": title, "product_items": [{"product_retailer_id": sku} for sku in skus]}
+                for title, skus in groups.items()
+            ],
+        },
+    }
+
+
+def send_section_products(contact: Contact, context: Dict[str, Any], params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Send the products of one shop section (solar, appliances, phones, ...) as
+    a WhatsApp product list. Falls back to a text message linking the section
+    on the website when nothing in that section is in the WhatsApp catalogue.
+
+    Expected params:
+    - section (str): a key of products_and_services.sections.SHOP_SECTIONS.
+    """
+    from meta_integration.models import MetaAppConfig
+    from products_and_services.sections import SHOP_SECTIONS
+
+    section_key = str(params.get('section') or '').strip().lower()
+    spec = SHOP_SECTIONS.get(section_key)
+    if spec is None:
+        logger.error("send_section_products: unknown section %r for contact %s", section_key, contact.id)
+        return []
+
+    catalog_id = None
+    try:
+        catalog_id = MetaAppConfig.objects.get_active_config().catalog_id
+    except MetaAppConfig.DoesNotExist:
+        logger.warning("send_section_products: no active MetaAppConfig; using website fallback.")
+
+    payload = build_section_product_list_payload(section_key, catalog_id) if catalog_id else None
+    if payload is not None:
+        logger.info("Queued %s product list for contact %s.", section_key, contact.id)
+        return [{
+            'type': 'send_whatsapp_message',
+            'recipient_wa_id': contact.whatsapp_id,
+            'message_type': 'interactive',
+            'data': payload,
+        }]
+
+    return [{
+        'type': 'send_whatsapp_message',
+        'recipient_wa_id': contact.whatsapp_id,
+        'message_type': 'text',
+        'data': {
+            'body': (
+                f"Browse our {spec['name']} range here: {_shop_url(section_key)}\n\n"
+                "Prefer to chat? Reply with what you're looking for and our team will help. "
+                "Type 'menu' to return to the main menu."
+            ),
+            'preview_url': True,
+        },
+    }]
+
+
 def process_cart_order(contact: Contact, context: Dict[str, Any], params: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Processes a cart/order received from WhatsApp catalog.
@@ -1661,6 +1784,7 @@ flow_action_registry.register('generate_unique_claim_id', generate_unique_claim_
 flow_action_registry.register('create_placeholder_order', create_placeholder_order)
 flow_action_registry.register('normalize_order_number', normalize_order_number)
 flow_action_registry.register('send_catalog_message', send_catalog_message)
+flow_action_registry.register('send_section_products', send_section_products)
 flow_action_registry.register('process_cart_order', process_cart_order)
 flow_action_registry.register('initiate_payment_flow', initiate_payment_flow)
 flow_action_registry.register('prompt_payment_method_selection', prompt_payment_method_selection)
