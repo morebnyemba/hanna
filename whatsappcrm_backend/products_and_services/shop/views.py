@@ -224,6 +224,15 @@ def sections(request):
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
 @throttle_classes([ShopSearchThrottle])
+def home(request):
+    """GET /crm-api/shop/home/ : merchandising data for the storefront home page."""
+    from .home import build_home
+    return Response(_cached('home', 'all', lambda: build_home(request)))
+
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([ShopSearchThrottle])
 def sitemap_entries(request):
     """GET /crm-api/shop/sitemap/ : every public product and category, for sitemap.xml."""
     def build():

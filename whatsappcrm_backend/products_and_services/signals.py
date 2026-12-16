@@ -570,8 +570,8 @@ def _shop_catalog_changed(sender, **kwargs):
 
 
 def _connect_shop_invalidation():
-    from .models import ProductCategory, ProductReview, ProductTag, ProductVariant
-    for model in (Product, ProductImage, ProductCategory, ProductVariant, ProductTag, ProductReview):
+    from .models import ProductCategory, ProductReview, ProductTag, ProductVariant, SolarPackage, SolarPackageProduct
+    for model in (Product, ProductImage, ProductCategory, ProductVariant, ProductTag, ProductReview, SolarPackage, SolarPackageProduct):
         post_save.connect(_shop_catalog_changed, sender=model, dispatch_uid=f'shop_cache_save_{model.__name__}')
         post_delete.connect(_shop_catalog_changed, sender=model, dispatch_uid=f'shop_cache_delete_{model.__name__}')
 

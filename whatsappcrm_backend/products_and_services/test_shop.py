@@ -510,3 +510,37 @@ class OrderLookupTests(ShopTestCase):
         self.assertEqual(self.client.post(url, {'order_number': number, 'contact': 'TM@example.com'}, format='json').status_code, 200)
         self.assertEqual(self.client.post(url, {'order_number': number, 'contact': '0772222222'}, format='json').status_code, 404)
         self.assertEqual(self.client.post(url, {'order_number': 'WA-NOPE', 'contact': '0771234567'}, format='json').status_code, 404)
+
+
+class HomeMerchandisingTests(ShopTestCase):
+    def test_kits_saving_brands_and_real_reviews(self):
+        from .models import ProductReview, SolarPackage, SolarPackageProduct
+        inverter = make_product('5kVA Inverter', price='800.00', brand='Deye')
+        panel = make_product('550W Panel', price='100.00', brand='Jinko')
+        make_product('Extra Panel', price='90.00', brand='Jinko')
+        kit = SolarPackage.objects.create(name='5kW Home Kit', system_size=Decimal('5'), price=Decimal('1100.00'), is_active=True)
+        SolarPackageProduct.objects.create(solar_package=kit, product=inverter, quantity=1)
+        SolarPackageProduct.objects.create(solar_package=kit, product=panel, quantity=4)
+        ProductReview.objects.create(product=panel, reviewer_name='Rudo Moyo', rating=5, comment='Great output', is_approved=True)
+        ProductReview.objects.create(product=panel, reviewer_name='Spam', rating=5, comment='unapproved', is_approved=False)
+
+        data = self.client.get('/crm-api/shop/home/').json()
+
+        self.assertEqual(len(data['kits']), 1)
+        k = data['kits'][0]
+        self.assertEqual(k['parts_total'], '1200.00')
+        self.assertEqual(k['saving'], '100.00')
+        self.assertEqual([i['quantity'] for i in k['items']], [1, 4])
+        self.assertEqual(data['brands'][0], {'name': 'Jinko', 'count': 2})
+        self.assertEqual(data['reviews']['count'], 1)
+        self.assertEqual(data['reviews']['highlights'][0]['name'], 'Rudo')  # first name only
+        self.assertEqual(len(data['sections']), 6)
+
+    def test_kit_with_unsellable_part_shows_no_saving(self):
+        from .models import SolarPackage, SolarPackageProduct
+        hidden = make_product('Hidden Battery', price='500.00', published=False)
+        kit = SolarPackage.objects.create(name='Kit', system_size=Decimal('3'), price=Decimal('100.00'), is_active=True)
+        SolarPackageProduct.objects.create(solar_package=kit, product=hidden, quantity=1)
+        k = self.client.get('/crm-api/shop/home/').json()['kits'][0]
+        self.assertIsNone(k['saving'])
+        self.assertIsNone(k['items'][0]['slug'])
