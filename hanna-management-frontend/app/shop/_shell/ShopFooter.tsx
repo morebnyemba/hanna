@@ -1,4 +1,6 @@
+import Image from 'next/image';
 import Link from 'next/link';
+import { PaymentLogos } from '../_ui/PaymentLogo';
 import { whatsappLink } from '../_lib/format';
 import { SECTIONS } from '../_lib/sections';
 import { WhatsAppIcon } from '../_ui/Icon';
@@ -56,14 +58,12 @@ export function ShopFooter() {
         </nav>
         <div>
           <p className="text-sm font-bold">Pay securely with</p>
-          <ul className="mt-3 flex flex-wrap gap-2 text-xs font-semibold" aria-label="Payment methods">
-            {['EcoCash', 'InnBucks', "O'mari", 'Telecash'].map((m) => (
-              <li key={m} className="rounded-lg border border-line bg-white px-2.5 py-1.5">
-                {m}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3 text-xs text-ink-subtle">Payments are processed by Paynow. Prices in US dollars.</p>
+          <PaymentLogos className="mt-3" />
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-subtle">
+            Secured by
+            <Image src="/shop/payments/paynow.svg" alt="Paynow" width={64} height={16} unoptimized className="h-3.5 w-auto" />
+            · Prices in US dollars.
+          </p>
         </div>
       </div>
       <div className="border-t border-line">

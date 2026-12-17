@@ -31,6 +31,9 @@ const paths: Record<string, string> = {
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3Z',
   sparkle: 'M12 3v4m0 10v4M3 12h4m10 0h4M6.3 6.3l2.1 2.1m7.2 7.2 2.1 2.1m0-11.4-2.1 2.1m-7.2 7.2-2.1 2.1',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7l1-8Z',
+  tag: 'M3 12V4h8l10 10-8 8L3 12Zm5-4.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z',
+  calculator: 'M6 2h12v20H6zM9 6h6M9 11h.01M12 11h.01M15 11h.01M9 14.5h.01M12 14.5h.01M15 14.5h.01M9 18h.01M12 18h3',
+  package: 'M12 3 4 7v10l8 4 8-4V7l-8-4Zm0 8 8-4m-8 4L4 7m8 4v10',
 };
 
 export function Icon({ name, className = 'h-5 w-5', ...props }: { name: keyof typeof paths | string } & SVGProps<SVGSVGElement>) {

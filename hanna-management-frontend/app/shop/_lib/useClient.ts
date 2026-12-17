@@ -26,3 +26,13 @@ export function useStorageValue(kind: 'local' | 'session', key: string): string 
     () => null,
   );
 }
+
+function subscribeScroll(cb: () => void) {
+  window.addEventListener('scroll', cb, { passive: true });
+  return () => window.removeEventListener('scroll', cb);
+}
+
+/** True once the page has scrolled past `offset` px (false on the server). */
+export function useScrolled(offset = 8): boolean {
+  return useSyncExternalStore(subscribeScroll, () => window.scrollY > offset, () => false);
+}
