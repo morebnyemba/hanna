@@ -99,7 +99,7 @@ export function SearchBox({ className, autoFocus = false, onNavigate }: { classN
         <label htmlFor={`${listId}-input`} className="sr-only">
           Search products
         </label>
-        <div className="flex h-11 items-center rounded-xl border border-line bg-surface focus-within:border-brand-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
+        <div className="flex h-12 items-center rounded-full border border-line bg-surface pl-1 transition-colors focus-within:border-brand-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-100">
           <Icon name="search" className="ml-3 h-5 w-5 shrink-0 text-ink-subtle" />
           <input
             id={`${listId}-input`}
@@ -112,7 +112,7 @@ export function SearchBox({ className, autoFocus = false, onNavigate }: { classN
             autoComplete="off"
             enterKeyHint="search"
             autoFocus={autoFocus}
-            placeholder="Search phones, fridges, solar kits…"
+            placeholder="Search solar kits, fridges, phones…"
             value={value}
             onChange={(e) => {
               setValue(e.target.value);
@@ -135,11 +135,17 @@ export function SearchBox({ className, autoFocus = false, onNavigate }: { classN
             className="h-full w-full min-w-0 bg-transparent px-3 text-[16px] outline-none placeholder:text-ink-subtle sm:text-sm"
           />
           {loading && <span className="mr-3 h-4 w-4 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600" aria-hidden />}
+          <button
+            type="submit"
+            className="mr-1 hidden h-10 shrink-0 items-center rounded-full bg-brand-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-brand-700 sm:inline-flex"
+          >
+            Search
+          </button>
         </div>
       </form>
 
       {showList && (
-        <ul id={listId} role="listbox" className="absolute left-0 right-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-xl border border-line bg-white py-2 shadow-xl">
+        <ul id={listId} role="listbox" className="absolute left-0 right-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-2xl border border-line bg-white py-2 shadow-xl">
           {items.map((item, i) => (
             <li
               key={`${item.kind}-${i}`}
