@@ -7,6 +7,7 @@ import { whatsappLink } from '../_lib/format';
 import { useCart } from '../_lib/stores';
 import { CartLines, CartTotals, CouponForm } from '../_shell/CartLines';
 import { ButtonLink } from '../_ui/Button';
+import { PaymentLogos } from '../_ui/PaymentLogo';
 import { Icon, WhatsAppIcon } from '../_ui/Icon';
 
 export function CartPageView() {
@@ -68,7 +69,7 @@ export function CartPageView() {
               <WhatsAppIcon /> Order on WhatsApp instead
             </ButtonLink>
           )}
-          <p className="text-center text-xs text-ink-muted">Pay with EcoCash, InnBucks, O’mari or Telecash.</p>
+          <PaymentLogos className="justify-center" />
         </aside>
       </div>
     </div>

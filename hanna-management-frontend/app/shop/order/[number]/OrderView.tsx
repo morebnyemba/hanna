@@ -14,6 +14,7 @@ import { formatMoney, orderTokenKey, PAY_RESULT_KEY, SITE_URL, whatsappLink } fr
 import type { OrderSummary } from '../../_lib/types';
 import { useStorageValue } from '../../_lib/useClient';
 import { Button, ButtonLink } from '../../_ui/Button';
+import { PaymentLogo } from '../../_ui/PaymentLogo';
 import { Icon, WhatsAppIcon } from '../../_ui/Icon';
 import { cn } from '@/lib/utils';
 
@@ -334,11 +335,12 @@ export function OrderView({ orderNumber, token: tokenFromUrl }: { orderNumber: s
                 aria-checked={method === m.key}
                 onClick={() => setMethod(m.key)}
                 className={cn(
-                  'h-11 rounded-xl border text-sm font-semibold',
-                  method === m.key ? 'border-brand-500 bg-brand-50 text-brand-800 ring-1 ring-brand-500' : 'border-line',
+                  'flex h-14 items-center justify-center rounded-xl border bg-white px-3',
+                  method === m.key ? 'border-brand-500 ring-2 ring-brand-500' : 'border-line hover:border-brand-300',
                 )}
+                aria-label={m.name}
               >
-                {m.name}
+                <PaymentLogo method={m.key} className="h-6" />
               </button>
             ))}
           </div>

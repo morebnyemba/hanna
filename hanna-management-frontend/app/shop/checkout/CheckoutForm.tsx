@@ -19,6 +19,7 @@ import { formatMoney, PAY_RESULT_KEY, whatsappLink } from '../_lib/format';
 import { useCart } from '../_lib/stores';
 import type { CheckoutOptions } from '../_lib/types';
 import { Button, ButtonLink } from '../_ui/Button';
+import { PaymentLogo } from '../_ui/PaymentLogo';
 import { Icon, WhatsAppIcon } from '../_ui/Icon';
 import { CouponForm } from '../_shell/CartLines';
 import { useIsClient } from '../_lib/useClient';
@@ -553,11 +554,12 @@ function CheckoutFormInner() {
                   aria-checked={draft.payment_method === m.key}
                   onClick={() => set('payment_method', m.key)}
                   className={cn(
-                    'h-12 rounded-xl border text-sm font-semibold',
-                    draft.payment_method === m.key ? 'border-brand-500 bg-brand-50 text-brand-800 ring-1 ring-brand-500' : 'border-line',
+                    'flex h-14 items-center justify-center rounded-xl border bg-white px-3',
+                    draft.payment_method === m.key ? 'border-brand-500 ring-2 ring-brand-500' : 'border-line hover:border-brand-300',
                   )}
+                  aria-label={m.name}
                 >
-                  {m.name}
+                  <PaymentLogo method={m.key} className="h-6" />
                 </button>
               ))}
             </div>
