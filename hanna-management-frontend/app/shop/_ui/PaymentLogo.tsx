@@ -6,12 +6,12 @@ import { cn } from '@/lib/utils';
  * public/shop/payments (sources in CREDITS.md). Card logos are deliberately
  * absent: the integration only accepts mobile wallets.
  */
-const LOGOS: Record<string, { name: string; src?: string; width: number; height: number }> = {
+/** `mark`: the file is an icon (not a wordmark), so the name is set beside it. */
+const LOGOS: Record<string, { name: string; src?: string; width: number; height: number; mark?: boolean }> = {
   ecocash: { name: 'EcoCash', src: '/shop/payments/ecocash.png', width: 108, height: 21 },
   telecash: { name: 'Telecash', src: '/shop/payments/telecash.png', width: 100, height: 22 },
   omari: { name: "O'mari", src: '/shop/payments/omari.png', width: 360, height: 109 },
-  // No official file yet: add public/shop/payments/innbucks.png and set src.
-  innbucks: { name: 'InnBucks', width: 0, height: 0 },
+  innbucks: { name: 'InnBucks', src: '/shop/payments/innbucks.png', width: 96, height: 96, mark: true },
 };
 
 export const PAYMENT_METHOD_KEYS = ['ecocash', 'innbucks', 'omari', 'telecash'] as const;
@@ -25,6 +25,14 @@ export function PaymentLogo({ method, className }: { method: string; className?:
   if (!logo) return <span className={cn('text-sm font-semibold', className)}>{method}</span>;
   if (!logo.src) {
     return <span className={cn('text-sm font-extrabold tracking-tight text-ink', className)}>{logo.name}</span>;
+  }
+  if (logo.mark) {
+    return (
+      <span className={cn('inline-flex h-5 items-center gap-1.5', className)}>
+        <Image src={logo.src} alt="" width={logo.width} height={logo.height} unoptimized className="h-full w-auto" />
+        <span className="text-sm font-extrabold tracking-tight text-ink">{logo.name}</span>
+      </span>
+    );
   }
   return (
     <Image

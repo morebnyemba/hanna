@@ -10,4 +10,4 @@ or Paynow's merchant brand kit when available (higher resolution).
 | telecash.png | Paynow website acceptance logos (paynow.co.zw) |
 | paynow.svg | Paynow website (paynow.co.zw) |
 | omari.png | O'mari website (omari.co.zw), wordmark cropped |
-| innbucks | missing: text fallback until an official file is added |
+| innbucks.png | InnBucks app icon from its official App Store listing (InnBucks, app id 1578456781), resized to 96px with rounded corners; shown with the name as text |
